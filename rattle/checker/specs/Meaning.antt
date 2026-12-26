@@ -1,0 +1,53 @@
+-- What the program's data stands for in the physics library.
+from Prim.Native.Nat use ℕ
+from Rattle.checker.types use
+    Block, Contact, EdgeX, EdgeY, FlatX, FlatY, Ground, Plank, Pose, StandFacingX, StandFacingY, Under
+from RattleIntegers.Integer use ℤ, negsuc, pos
+from kapla.Geometry use edge_x, edge_y, flat_x, flat_y, stand_facing_x, stand_facing_y
+use kapla.Geometry as G
+from kapla.Grid use Cells, Grains, IsMax, IsMin
+from kapla.Rules use Support, ground, plank
+use native.Int as Z
+from std.List use List, map
+from std.Logic use ◌⊎◌
+from std.Path use ◌≡◌
+
+-- Rattle's integers and the physics library's are two types with the same numbers.
+abbrev pub whole : ℤ → Z.ℤ
+whole (pos n) = Z.of_nat n
+whole (negsuc n) = Z.neg_succ n
+
+abbrev pub pose : Pose → G.Pose
+pose FlatX = flat_x
+pose FlatY = flat_y
+pose EdgeX = edge_x
+pose EdgeY = edge_y
+pose StandFacingY = stand_facing_y
+pose StandFacingX = stand_facing_x
+
+abbrev pub support : Under → Support
+support Ground = ground
+support (Plank j) = plank j
+
+abbrev pub cells : Block → Cells
+cells b = record { pose = pose b.pose; x = whole b.x; y = whole b.y; z = whole b.z }
+
+abbrev pub grains : Contact → Grains
+grains c = record {
+  upper = c.upper;
+  lower = support c.under;
+  x = whole c.x;
+  y = whole c.y;
+  force = c.force;
+}
+
+abbrev pub blocks_of : List Block → List Cells
+blocks_of bs = map cells bs
+
+abbrev pub plan_of : List Contact → List Grains
+plan_of cs = map grains cs
+
+-- `x` is an end of the stretch that [a0, a1] and [b0, b1] share, and that stretch is not empty.
+abbrev pub between : (a0 a1 b0 b1 x : Z.ℤ) → Type 0
+between a0 a1 b0 b1 x =
+    (lo hi : Z.ℤ) × IsMax a0 b0 lo × IsMin a1 b1 hi × (lo Z.< hi) × ((x ≡ lo) ⊎ (x ≡ hi))

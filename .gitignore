@@ -3,3 +3,7 @@
 .DS_Store
 # Holds the API key. Never commit it.
 .env
+rattle/toolchain
+rattle/bazel-*
+rattle/user.bazelrc
+rattle/MODULE.bazel.lock

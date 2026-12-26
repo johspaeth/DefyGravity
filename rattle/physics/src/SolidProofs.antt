@@ -1,0 +1,564 @@
+-- A solidity certificate makes the build solid. Port of `physics/KaplaPhysics/RobustProofs.lean`.
+-- For one combination of errors: each load acts inside the real contact patch; a push inside a
+-- rectangle has the same effect as four pushes at its corners; and the certificate's equations
+-- give balance.
+from Prim.Native.Nat use suc, zero, ℕ
+use Prim.Native.Nat as N
+from kapla.Geometry use
+    Build, HasArea, Plank, Pose, Rect, center_x, center_y, edge_x, edge_y, flat_x, flat_y, footprint,
+    inter, plank_at, size, stand_facing_x, stand_facing_y, top, x1, y1
+from kapla.Rational use L, max-≤, ≤-min, ℚ_setting
+from kapla.Rules use
+    Allowed, InBuild, Push, RestsOver, Stable, Support, ground, is_plank, plank, up_on
+from kapla.Solid use
+    BalancedLoads, InsideOf, Load, Small, SolidCertificate, SolidWithin, Supported, Valid, drift, load_on,
+    mix_at, moved, rel_mix, shift, shift_from
+from kapla.Sums use
+    All, all, all-map, below-congr, below-mul, below-single, below-sub, exchange, pick, total,
+    total-add, total-congr, total-mul, total-sub, total_below
+from native.Bool use eqb
+from native.List use length
+from native.Rat use abs, inv, max, min, nat, neg, ℚ, 𝟘, 𝟙, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
+use native.Rat as Q
+from solver.Linarith use found, linarith, over, ◌&◌, ◌✕◌
+from solver.Ring use atoms, ring
+from std.Bool use Bool, false, true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ## Moving the build
+
+length-shift_from : (k : ℕ) (b : Build) (dx dy : ℕ → ℚ) → length (shift_from k b dx dy) ≡ length b
+length-shift_from k [] dx dy = refl
+length-shift_from k (p ∷ b) dx dy = ap suc (length-shift_from (suc k) b dx dy)
+
+plank_at-shift_from : (k : ℕ) (b : Build) (dx dy : ℕ → ℚ) (i : ℕ)
+    → i N.< length b
+    → plank_at (shift_from k b dx dy) i ≡ moved (plank_at b i) (dx (k N.+ i)) (dy (k N.+ i))
+plank_at-shift_from k [] dx dy i h = absurd omega
+plank_at-shift_from k (p ∷ b) dx dy zero h =
+    ap (λ m. moved p (dx m) (dy m)) (let e : k ≡ k N.+ 0 = omega in e)
+plank_at-shift_from k (p ∷ b) dx dy (suc i) h =
+    plank_at-shift_from (suc k) b dx dy i omega
+    ∙ ap (λ m. moved (plank_at b i) (dx m) (dy m)) (let e : suc k N.+ i ≡ k N.+ suc i = omega in e)
+
+pub length-shift : (b : Build) (dx dy : ℕ → ℚ) → length (shift b dx dy) ≡ length b
+length-shift b dx dy = length-shift_from 0 b dx dy
+
+pub plank_at-shift : (b : Build) (dx dy : ℕ → ℚ) (i : ℕ)
+    → i N.< length b
+    → plank_at (shift b dx dy) i ≡ moved (plank_at b i) (dx i) (dy i)
+plank_at-shift b dx dy i h =
+    plank_at-shift_from 0 b dx dy i h
+    ∙ ap (λ m. moved (plank_at b i) (dx m) (dy m)) (let e : 0 N.+ i ≡ i = omega in e)
+
+-- ## How far a load point can move
+
+abs-bounds : (a : ℚ) → (a ≤ abs a) × (neg a ≤ abs a)
+abs-bounds a = elim (Q.≤_dec a (neg a)) [
+  inl h ↦
+    let e : abs a ≡ neg a = Q.max-eq_right a (neg a) h in
+    (linarith (over L & e & h) (reify atoms) found tt, linarith (over L & e) (reify atoms) found tt)
+  | inr h ↦
+    let h' : neg a ≤ a = Q.total a (neg a) h in
+    let e : abs a ≡ a = Q.max-eq_left a (neg a) h' in
+    (linarith (over L & e) (reify atoms) found tt, linarith (over L & e & h') (reify atoms) found tt)
+]
+
+-- a * e is at most ε * |a| in size when e is at most ε in size
+term_bound : (ε a s e : ℚ) → a ≤ s → neg a ≤ s → neg ε ≤ e → e ≤ ε
+    → (a * e ≤ ε * s) × (neg (ε * s) ≤ a * e)
+term_bound ε a s e h1 h2 k1 k2 =
+    (linarith (over L & h1 ✕ k1 & h2 ✕ k2 & h1 ✕ k2 & h2 ✕ k1) (reify atoms) found tt,
+     linarith (over L & h1 ✕ k1 & h2 ✕ k2 & h1 ✕ k2 & h2 ✕ k1) (reify atoms) found tt)
+
+sum_bound : (n : ℕ) (ε : ℚ) (c e : ℕ → ℚ)
+    → Small ε n e
+    → (total_below n (λ m. c m * e m) ≤ ε * total_below n (λ m. abs (c m)))
+      × (neg (ε * total_below n (λ m. abs (c m))) ≤ total_below n (λ m. c m * e m))
+sum_bound zero ε c e h =
+    (linarith (over L) (reify atoms) found tt, linarith (over L) (reify atoms) found tt)
+sum_bound (suc n) ε c e h =
+    let before = sum_bound n ε c e λ i l. h i omega in
+    let last = h n omega in
+    let size = abs-bounds (c n) in
+    let now = term_bound ε (c n) (abs (c n)) (e n) size.0 size.1 last.0 last.1 in
+    (linarith (over L & before.0 & now.0) (reify atoms) found tt,
+     linarith (over L & before.1 & now.1) (reify atoms) found tt)
+
+-- How far the errors `e` move the load point.
+pub mix_sum : ℕ → Load → (ℕ → ℚ) → ℚ
+mix_sum n l e = total_below n λ m. mix_at l m * e m
+
+one_picked : (t : Bool) (e : ℚ) → pick t 𝟙 * e ≡ pick t e
+one_picked true e = ring (reify atoms) tt
+one_picked false e = ring (reify atoms) tt
+
+-- The load point, relative to plank `o`, moves by the errors weighted by `rel_mix`.
+relative : (l : Load) (n o : ℕ) (e : ℕ → ℚ)
+    → o N.< n
+    → total_below n (λ m. rel_mix l o m * e m) ≡ mix_sum n l e - e o
+unfolding mix_sum
+relative l n o e h =
+    let split : (m : ℕ) → rel_mix l o m * e m ≡ mix_at l m * e m - pick (eqb o m) (e m) = λ m.
+      distrib (mix_at l m) (pick (eqb o m) 𝟙) (e m)
+      ∙ ap (λ a. mix_at l m * e m - a) (one_picked (eqb o m) (e m)) in
+    below-congr n (λ m. rel_mix l o m * e m) (λ m. mix_at l m * e m - pick (eqb o m) (e m))
+      (λ m _. split m)
+    ∙ below-sub n (λ m. mix_at l m * e m) (λ m. pick (eqb o m) (e m))
+    ∙ ap (λ a. total_below n (λ m. mix_at l m * e m) - a) (below-single n o h e)
+  where
+    distrib : (a b c : ℚ) → (a - b) * c ≡ a * c - b * c
+    distrib a b c = ring (reify atoms) tt
+
+-- For errors of at most `ε`, the load point stays within `ε * drift` of where it moves with `o`.
+relative_bound : (ε : ℚ) (l : Load) (n o : ℕ) (e : ℕ → ℚ)
+    → o N.< n
+    → Small ε n e
+    → (mix_sum n l e - e o ≤ ε * drift l n o) × (neg (ε * drift l n o) ≤ mix_sum n l e - e o)
+relative_bound ε l n o e h small =
+    let r = relative l n o e h in
+    let s = sum_bound n ε (rel_mix l o) e small in
+    (subst (λ a. a ≤ ε * drift l n o) r s.0, subst (λ a. neg (ε * drift l n o) ≤ a) r s.1)
+
+-- so it stays between the moved edges of plank `o`.
+inside_axis : (lo width at margin sum err : ℚ)
+    → lo + margin ≤ at
+    → at + margin ≤ lo + width
+    → sum - err ≤ margin
+    → neg margin ≤ sum - err
+    → (lo + err ≤ at + sum) × (at + sum ≤ lo + err + width)
+inside_axis lo width at margin sum err h k u v =
+    (linarith (over L & h & v) (reify atoms) found tt, linarith (over L & k & u) (reify atoms) found tt)
+
+-- ## The contact patch survives the errors
+
+size-pos : (p : Pose) → (𝟘 < (size p).dx) × (𝟘 < (size p).dy)
+size-pos flat_x = (linarith (over L) (reify atoms) found tt, linarith (over L) (reify atoms) found tt)
+size-pos flat_y = (linarith (over L) (reify atoms) found tt, linarith (over L) (reify atoms) found tt)
+size-pos edge_x = (linarith (over L) (reify atoms) found tt, linarith (over L) (reify atoms) found tt)
+size-pos edge_y = (linarith (over L) (reify atoms) found tt, linarith (over L) (reify atoms) found tt)
+size-pos stand_facing_y =
+    (linarith (over L) (reify atoms) found tt, linarith (over L) (reify atoms) found tt)
+size-pos stand_facing_x =
+    (linarith (over L) (reify atoms) found tt, linarith (over L) (reify atoms) found tt)
+
+widen : (a s e : ℚ) → 𝟘 < s → a + e < a + e + s
+widen a s e h = linarith (over L & h) (reify atoms) found tt
+
+-- An overlap that is wider than 2 * ε is still there after moves of at most ε.
+overlap_axis : (ε a s ea b t eb : ℚ)
+    → max a b + ε < min (a + s) (b + t) - ε
+    → (neg ε ≤ ea) × (ea ≤ ε)
+    → (neg ε ≤ eb) × (eb ≤ ε)
+    → max (a + ea) (b + eb) < min (a + ea + s) (b + eb + t)
+overlap_axis ε a s ea b t eb h ha hb =
+    let m = max a b in
+    let w = min (a + s) (b + t) in
+    let m' = max (a + ea) (b + eb) in
+    let w' = min (a + ea + s) (b + eb + t) in
+    let below_m = (max-≤ a b m).0 (Q.≤_refl m) in
+    let above_w = (≤-min (a + s) (b + t) w).0 (Q.≤_refl w) in
+    let low : m' ≤ m + ε =
+      (max-≤ (a + ea) (b + eb) (m + ε)).1
+        (let p = below_m.0 in let q = ha.1 in linarith (over L & p & q) (reify atoms) found tt,
+         let p = below_m.1 in let q = hb.1 in linarith (over L & p & q) (reify atoms) found tt) in
+    let high : w - ε ≤ w' =
+      (≤-min (a + ea + s) (b + eb + t) (w - ε)).1
+        (let p = above_w.0 in let q = ha.0 in linarith (over L & p & q) (reify atoms) found tt,
+         let p = above_w.1 in let q = hb.0 in linarith (over L & p & q) (reify atoms) found tt) in
+    linarith (over L & h & low & high) (reify atoms) found tt
+
+-- Load `l` acts at `(px, py)`, inside the real patch where its planks touch.
+record Patch (b : Build) (u : ℕ) (s : Support) (px py : ℚ) : Type 0 where
+  r : Rect
+  rests : RestsOver b u s r
+  area : HasArea r
+  left : r.x0 ≤ px
+  right : px ≤ r.x1
+  front : r.y0 ≤ py
+  back : py ≤ r.y1
+
+mod _ (ε : ℚ) (b : Build) (dx dy : ℕ → ℚ) (small_x : Small ε (length b) dx)
+    (small_y : Small ε (length b) dy) where
+  at_x : Load → ℚ
+  at_x l = l.x + mix_sum (length b) l dx
+
+  at_y : Load → ℚ
+  at_y l = l.y + mix_sum (length b) l dy
+
+  inside_moved : (l : Load) (o : ℕ)
+      → o N.< length b
+      → InsideOf ε b l o
+      → let q = moved (plank_at b o) (dx o) (dy o) in
+        ((q.x ≤ at_x l) × (at_x l ≤ x1 q)) × ((q.y ≤ at_y l) × (at_y l ≤ y1 q))
+  unfolding at_x at_y
+  inside_moved l o h i =
+      let p = plank_at b o in
+      let margin = ε * drift l (length b) o in
+      let bx = relative_bound ε l (length b) o dx h small_x in
+      let by = relative_bound ε l (length b) o dy h small_y in
+      (inside_axis p.x (size p.pose).dx l.x margin (mix_sum (length b) l dx) (dx o) i.left i.right
+         bx.0 bx.1,
+       inside_axis p.y (size p.pose).dy l.y margin (mix_sum (length b) l dy) (dy o) i.front i.back
+         by.0 by.1)
+
+  patch_on : (l : Load) (s : Support)
+      → l.upper N.< length b
+      → InBuild (length b) s
+      → InsideOf ε b l l.upper
+      → Supported ε b l s
+      → Patch (shift b dx dy) l.upper s (at_x l) (at_y l)
+  patch_on l ground hu hs i z =
+      let p = plank_at b l.upper in
+      let q = moved p (dx l.upper) (dy l.upper) in
+      let e = plank_at-shift b dx dy l.upper hu in
+      let m = inside_moved l l.upper hu i in
+      record {
+        r = footprint q;
+        rests = (ap (λ (a : Plank). a.z) e ∙ z, ap footprint (sym e));
+        area =
+          (widen p.x (size p.pose).dx (dx l.upper) (size-pos p.pose).0,
+           widen p.y (size p.pose).dy (dy l.upper) (size-pos p.pose).1);
+        left = m.0.0;
+        right = m.0.1;
+        front = m.1.0;
+        back = m.1.1;
+      }
+  patch_on l (plank j) hu hj i (z, area, k) =
+      let u = l.upper in
+      let p = plank_at b u in
+      let o = plank_at b j in
+      let q = moved p (dx u) (dy u) in
+      let w = moved o (dx j) (dy j) in
+      let e = plank_at-shift b dx dy u hu in
+      let f = plank_at-shift b dx dy j hj in
+      let m = inside_moved l u hu i in
+      let n = inside_moved l j hj k in
+      record {
+        r = inter (footprint q) (footprint w);
+        rests =
+          (ap (λ (a : Plank). a.z) e ∙ z ∙ ap top (sym f),
+           ap (λ a. inter (footprint a) (footprint w)) (sym e)
+           ∙ ap (λ a. inter (footprint (plank_at (shift b dx dy) u)) (footprint a)) (sym f),
+           (overlap_axis ε p.x (size p.pose).dx (dx u) o.x (size o.pose).dx (dx j) area.0
+              (small_x u hu) (small_x j hj),
+            overlap_axis ε p.y (size p.pose).dy (dy u) o.y (size o.pose).dy (dy j) area.1
+              (small_y u hu) (small_y j hj)));
+        area =
+          (overlap_axis ε p.x (size p.pose).dx (dx u) o.x (size o.pose).dx (dx j) area.0
+             (small_x u hu) (small_x j hj),
+           overlap_axis ε p.y (size p.pose).dy (dy u) o.y (size o.pose).dy (dy j) area.1
+             (small_y u hu) (small_y j hj));
+        left = (max-≤ q.x w.x (at_x l)).1 (m.0.0, n.0.0);
+        right = (≤-min (x1 q) (x1 w) (at_x l)).1 (m.0.1, n.0.1);
+        front = (max-≤ q.y w.y (at_y l)).1 (m.1.0, n.1.0);
+        back = (≤-min (y1 q) (y1 w) (at_y l)).1 (m.1.1, n.1.1);
+      }
+
+-- ## A push inside a rectangle is four pushes at its corners (F4)
+
+-- How far `at` is along the way from `lo` to `hi`: 0 at `lo` and 1 at `hi`.
+record Part (lo hi at : ℚ) : Type 0 where
+  part : ℚ
+  above : 𝟘 ≤ part
+  below : 𝟘 ≤ 𝟙 - part
+  is : part * (hi - lo) ≡ at - lo
+
+part_of : (lo hi at : ℚ) → lo < hi → lo ≤ at → at ≤ hi → Part lo hi at
+part_of lo hi at h k m =
+    let wide : 𝟘 < hi - lo = linarith (over L & h) (reify atoms) found tt in
+    let v = inv (hi - lo) in
+    let one : (hi - lo) * v ≡ 𝟙 = Q.mul-inv_of_pos (hi - lo) wide in
+    let v_pos : 𝟘 ≤ v = Q.total v 𝟘 (Q.inv-pos (hi - lo) wide) in
+    let from_lo : 𝟘 ≤ at - lo = linarith (over L & k) (reify atoms) found tt in
+    let to_hi : 𝟘 ≤ hi - at = linarith (over L & m) (reify atoms) found tt in
+    let a : 𝟘 ≤ (at - lo) * v = Q.mul_nonneg (at - lo) v from_lo v_pos in
+    let b : 𝟘 ≤ (hi - at) * v = Q.mul_nonneg (hi - at) v to_hi v_pos in
+    let rest : (hi - at) * v ≡ 𝟙 - (at - lo) * v =
+      split lo hi at v ∙ ap (λ t. t - (at - lo) * v) one in
+    record {
+      part = (at - lo) * v;
+      above = a;
+      below = subst (λ t. 𝟘 ≤ t) rest b;
+      is = swap (at - lo) v (hi - lo) ∙ ap (λ t. (at - lo) * t) one ∙ ring (reify atoms) tt;
+    }
+  where
+    split : (lo hi at v : ℚ) → (hi - at) * v ≡ (hi - lo) * v - (at - lo) * v
+    split lo hi at v = ring (reify atoms) tt
+    swap : (a b c : ℚ) → a * b * c ≡ a * (c * b)
+    swap a b c = ring (reify atoms) tt
+
+push_at : Push → ℚ → ℚ → ℚ → Push
+push_at p x y f = record { upper = p.upper; lower = p.lower; x = x; y = y; force = f }
+
+-- Four pushes at the corners of `r`, where `a` and `c` say how far along the push is.
+spread : Rect → Push → ℚ → ℚ → List Push
+spread r p a c =
+    push_at p r.x0 r.y0 (p.force * (𝟙 - a) * (𝟙 - c))
+    ∷ push_at p r.x1 r.y0 (p.force * a * (𝟙 - c))
+    ∷ push_at p r.x0 r.y1 (p.force * (𝟙 - a) * c)
+    ∷ push_at p r.x1 r.y1 (p.force * a * c)
+    ∷ []
+
+-- +1 if the push lifts plank `i`, -1 if it presses on it, and else 0
+sign : ℕ → Push → ℚ
+sign i p = pick (eqb p.upper i) 𝟙 - pick (is_plank p.lower i) 𝟙
+
+signed : (s t : Bool) (f : ℚ) → pick s f - pick t f ≡ (pick s 𝟙 - pick t 𝟙) * f
+signed true true f = ring (reify atoms) tt
+signed true false f = ring (reify atoms) tt
+signed false true f = ring (reify atoms) tt
+signed false false f = ring (reify atoms) tt
+
+up_on-sign : (i : ℕ) (p : Push) → up_on i p ≡ sign i p * p.force
+unfolding sign
+up_on-sign i p = signed (eqb p.upper i) (is_plank p.lower i) p.force
+
+spread-lift : (r : Rect) (p : Push) (a c : ℚ) (i : ℕ)
+    → total (spread r p a c) (λ q. up_on i q) ≡ up_on i p
+unfolding spread push_at sign
+spread-lift r p a c i =
+    total-congr (spread r p a c) (λ q. up_on i q) (λ q. sign i q * q.force)
+      (all (up_on-sign i) (spread r p a c))
+    ∙ sum (sign i p) p.force a c
+    ∙ sym (up_on-sign i p)
+  where
+    sum : (g f a c : ℚ)
+        → g * (f * (𝟙 - a) * (𝟙 - c))
+          + (g * (f * a * (𝟙 - c)) + (g * (f * (𝟙 - a) * c) + (g * (f * a * c) + 𝟘)))
+          ≡ g * f
+    sum g f a c = ring (reify atoms) tt
+
+spread-turn_x : (r : Rect) (p : Push) (a c : ℚ) (i : ℕ) (k : ℚ)
+    → a * (r.x1 - r.x0) ≡ p.x - r.x0
+    → total (spread r p a c) (λ q. up_on i q * (q.x - k)) ≡ up_on i p * (p.x - k)
+unfolding spread push_at sign
+spread-turn_x r p a c i k h =
+    let term : (q : Push) → up_on i q * (q.x - k) ≡ sign i q * q.force * (q.x - k) = λ q.
+      ap (λ t. t * (q.x - k)) (up_on-sign i q) in
+    total-congr (spread r p a c) (λ q. up_on i q * (q.x - k)) (λ q. sign i q * q.force * (q.x - k))
+      (all term (spread r p a c))
+    ∙ sum (sign i p) p.force a c r.x0 r.x1 k
+    ∙ ap (λ t. sign i p * p.force * (r.x0 + t - k)) h
+    ∙ tidy (sign i p * p.force) r.x0 p.x k
+    ∙ sym (term p)
+  where
+    sum : (g f a c u v k : ℚ)
+        → g * (f * (𝟙 - a) * (𝟙 - c)) * (u - k)
+          + (g * (f * a * (𝟙 - c)) * (v - k)
+             + (g * (f * (𝟙 - a) * c) * (u - k) + (g * (f * a * c) * (v - k) + 𝟘)))
+          ≡ g * f * (u + a * (v - u) - k)
+    sum g f a c u v k = ring (reify atoms) tt
+    tidy : (g u x k : ℚ) → g * (u + (x - u) - k) ≡ g * (x - k)
+    tidy g u x k = ring (reify atoms) tt
+
+spread-turn_y : (r : Rect) (p : Push) (a c : ℚ) (i : ℕ) (k : ℚ)
+    → c * (r.y1 - r.y0) ≡ p.y - r.y0
+    → total (spread r p a c) (λ q. up_on i q * (q.y - k)) ≡ up_on i p * (p.y - k)
+unfolding spread push_at sign
+spread-turn_y r p a c i k h =
+    let term : (q : Push) → up_on i q * (q.y - k) ≡ sign i q * q.force * (q.y - k) = λ q.
+      ap (λ t. t * (q.y - k)) (up_on-sign i q) in
+    total-congr (spread r p a c) (λ q. up_on i q * (q.y - k)) (λ q. sign i q * q.force * (q.y - k))
+      (all term (spread r p a c))
+    ∙ sum (sign i p) p.force a c r.y0 r.y1 k
+    ∙ ap (λ t. sign i p * p.force * (r.y0 + t - k)) h
+    ∙ tidy (sign i p * p.force) r.y0 p.y k
+    ∙ sym (term p)
+  where
+    sum : (g f a c u v k : ℚ)
+        → g * (f * (𝟙 - a) * (𝟙 - c)) * (u - k)
+          + (g * (f * a * (𝟙 - c)) * (u - k)
+             + (g * (f * (𝟙 - a) * c) * (v - k) + (g * (f * a * c) * (v - k) + 𝟘)))
+          ≡ g * f * (u + c * (v - u) - k)
+    sum g f a c u v k = ring (reify atoms) tt
+    tidy : (g u x k : ℚ) → g * (u + (x - u) - k) ≡ g * (x - k)
+    tidy g u x k = ring (reify atoms) tt
+
+spread-allowed : (b : Build) (r : Rect) (p : Push) (a c : ℚ)
+    → 𝟘 ≤ p.force
+    → p.upper N.< length b
+    → InBuild (length b) p.lower
+    → RestsOver b p.upper p.lower r
+    → (𝟘 ≤ a) × (𝟘 ≤ 𝟙 - a)
+    → (𝟘 ≤ c) × (𝟘 ≤ 𝟙 - c)
+    → All (Allowed b) (spread r p a c)
+unfolding spread push_at
+spread-allowed b r p a c hf hu hl hr ha hc =
+    let f = p.force in
+    let both : (u v : ℚ) → 𝟘 ≤ u → 𝟘 ≤ v → 𝟘 ≤ f * u * v = λ u v h k.
+      Q.mul_nonneg (f * u) v (Q.mul_nonneg f u hf h) k in
+    (record { pushes = both (𝟙 - a) (𝟙 - c) ha.1 hc.1; upper_in = hu; lower_in = hl; patch = r;
+              rests = hr; at_corner = (inl refl, inl refl) },
+     (record { pushes = both a (𝟙 - c) ha.0 hc.1; upper_in = hu; lower_in = hl; patch = r;
+              rests = hr; at_corner = (inr refl, inl refl) },
+     (record { pushes = both (𝟙 - a) c ha.1 hc.0; upper_in = hu; lower_in = hl; patch = r;
+              rests = hr; at_corner = (inl refl, inr refl) },
+     (record { pushes = both a c ha.0 hc.0; upper_in = hu; lower_in = hl; patch = r;
+              rests = hr; at_corner = (inr refl, inr refl) },
+     tt))))
+
+-- ## The certificate gives balance for every error
+
+All-append : {A : Type 0} {P : A → Type 0} (xs ys : List A) → All P xs → All P ys → All P (xs ++ ys)
+All-append [] ys h k = k
+All-append (x ∷ xs) ys h k = (h.0, All-append xs ys h.1 k)
+
+total-append : {A : Type 0} (xs ys : List A) (f : A → ℚ) → total (xs ++ ys) f ≡ total xs f + total ys f
+total-append [] ys f = ring (reify atoms) tt
+total-append (x ∷ xs) ys f = ap (λ a. f x + a) (total-append xs ys f) ∙ ring (reify atoms) tt
+
+-- The errors, weighted by how the loads on plank `i` move with them, add up to the error of `i`.
+mix_total : (b : Build) (ls : List Load) (i : ℕ) (e : ℕ → ℚ)
+    → i N.< length b
+    → BalancedLoads b ls i
+    → total ls (λ l. load_on i l * mix_sum (length b) l e) ≡ e i
+unfolding mix_sum
+mix_total b ls i e h bal =
+    let n = length b in
+    let inner : (l : Load) → load_on i l * total_below n (λ m. mix_at l m * e m)
+        ≡ total_below n (λ m. e m * (load_on i l * mix_at l m)) = λ l.
+      sym (below-mul n (load_on i l) (λ m. mix_at l m * e m))
+      ∙ below-congr n (λ m. load_on i l * (mix_at l m * e m)) (λ m. e m * (load_on i l * mix_at l m))
+          (λ m _. turn (load_on i l) (mix_at l m) (e m)) in
+    total-congr ls (λ l. load_on i l * total_below n (λ m. mix_at l m * e m))
+      (λ l. total_below n (λ m. e m * (load_on i l * mix_at l m))) (all inner ls)
+    ∙ sym (exchange n ls (λ m l. e m * (load_on i l * mix_at l m)))
+    ∙ below-congr n (λ m. total ls (λ l. e m * (load_on i l * mix_at l m)))
+        (λ m. pick (eqb i m) (e m))
+        (λ m k.
+          total-mul ls (e m) (λ l. load_on i l * mix_at l m)
+          ∙ ap (λ a. e m * a) (bal.follows m k)
+          ∙ Q.mul_comm (e m) (pick (eqb i m) 𝟙)
+          ∙ one_picked (eqb i m) (e m))
+    ∙ below-single n i h e
+  where
+    turn : (a b c : ℚ) → a * (b * c) ≡ c * (a * b)
+    turn a b c = ring (reify atoms) tt
+
+-- The turning effect of the loads on plank `i` about its moved centre is zero.
+no_turn : (b : Build) (ls : List Load) (i : ℕ) (e : ℕ → ℚ) (at : Load → ℚ) (center : ℚ)
+    → i N.< length b
+    → BalancedLoads b ls i
+    → total ls (λ l. load_on i l * at l) ≡ center
+    → total ls (λ l. load_on i l * (at l + mix_sum (length b) l e - (center + e i))) ≡ 𝟘
+no_turn b ls i e at center h bal turn =
+    let g : Load → ℚ = λ l. load_on i l in
+    let s : Load → ℚ = λ l. mix_sum (length b) l e in
+    let c = center + e i in
+    total-congr ls (λ l. g l * (at l + s l - c)) (λ l. g l * at l + g l * s l - c * g l)
+      (all (λ l. expand (g l) (at l) (s l) c) ls)
+    ∙ total-sub ls (λ l. g l * at l + g l * s l) (λ l. c * g l)
+    ∙ ap (λ a. a - total ls (λ l. c * g l)) (total-add ls (λ l. g l * at l) (λ l. g l * s l))
+    ∙ ap (λ a. a + total ls (λ l. g l * s l) - total ls (λ l. c * g l)) turn
+    ∙ ap (λ a. center + a - total ls (λ l. c * g l)) (mix_total b ls i e h bal)
+    ∙ ap (λ a. center + e i - a) (total-mul ls c g ∙ ap (λ a. c * a) bal.lift)
+    ∙ cancel center (e i)
+  where
+    expand : (g a s c : ℚ) → g * (a + s - c) ≡ g * a + g * s - c * g
+    expand g a s c = ring (reify atoms) tt
+    cancel : (a e : ℚ) → a + e - (a + e) * 𝟙 ≡ 𝟘
+    cancel a e = ring (reify atoms) tt
+
+mod _ (ε : ℚ) (b : Build) (dx dy : ℕ → ℚ) (small_x : Small ε (length b) dx)
+    (small_y : Small ε (length b) dy) where
+  -- What each load turns into for these errors: allowed pushes with the same effect.
+  record Real (l : Load) : Type 0 where
+    pushes : List Push
+    allowed : All (Allowed (shift b dx dy)) pushes
+    lifts : (i : ℕ) → total pushes (λ q. up_on i q) ≡ load_on i l
+    turns_x : (i : ℕ) (k : ℚ)
+        → total pushes (λ q. up_on i q * (q.x - k))
+          ≡ load_on i l * (l.x + mix_sum (length b) l dx - k)
+    turns_y : (i : ℕ) (k : ℚ)
+        → total pushes (λ q. up_on i q * (q.y - k))
+          ≡ load_on i l * (l.y + mix_sum (length b) l dy - k)
+
+  real : (l : Load) → Valid ε b l → Real l
+  unfolding at_x at_y
+  real l v =
+      let t = patch_on ε b dx dy small_x small_y l l.lower v.upper_in v.lower_in v.inside v.supported in
+      let X = l.x + mix_sum (length b) l dx in
+      let Y = l.y + mix_sum (length b) l dy in
+      let p : Push = record { upper = l.upper; lower = l.lower; x = X; y = Y; force = l.force } in
+      let a = part_of t.r.x0 t.r.x1 X t.area.0 t.left t.right in
+      let c = part_of t.r.y0 t.r.y1 Y t.area.1 t.front t.back in
+      let len = sym (length-shift b dx dy) in
+      record {
+        pushes = spread t.r p a.part c.part;
+        allowed =
+          spread-allowed (shift b dx dy) t.r p a.part c.part v.pushes
+            (subst (λ n. l.upper N.< n) len v.upper_in) (subst (λ n. InBuild n l.lower) len v.lower_in)
+            t.rests (a.above, a.below) (c.above, c.below);
+        lifts = λ i. spread-lift t.r p a.part c.part i;
+        turns_x = λ i k. spread-turn_x t.r p a.part c.part i k a.is;
+        turns_y = λ i k. spread-turn_y t.r p a.part c.part i k c.is;
+      }
+
+  all_pushes : (ls : List Load) → All Real ls → List Push
+  all_pushes [] h = []
+  all_pushes (l ∷ ls) h = h.0.pushes ++ all_pushes ls h.1
+
+  all_allowed : (ls : List Load) (h : All Real ls) → All (Allowed (shift b dx dy)) (all_pushes ls h)
+  unfolding all_pushes
+  all_allowed [] h = tt
+  all_allowed (l ∷ ls) h = All-append h.0.pushes (all_pushes ls h.1) h.0.allowed (all_allowed ls h.1)
+
+  -- A sum over all the pushes is the sum over the loads that they came from.
+  gather : (f : Push → ℚ) (g : Load → ℚ)
+      → ((l : Load) (r : Real l) → total r.pushes f ≡ g l)
+      → (ls : List Load) (h : All Real ls)
+      → total (all_pushes ls h) f ≡ total ls g
+  unfolding all_pushes
+  gather f g same [] h = refl
+  gather f g same (l ∷ ls) h =
+      total-append h.0.pushes (all_pushes ls h.1) f
+      ∙ ap (λ a. a + total (all_pushes ls h.1) f) (same l h.0)
+      ∙ ap (λ a. g l + a) (gather f g same ls h.1)
+
+  stands_for : (ls : List Load) → SolidCertificate ε b ls → Stable (shift b dx dy)
+  stands_for ls c =
+      let h : All Real ls = all-map real ls c.valid in
+      record {
+        pushes = all_pushes ls h;
+        allowed = all_allowed ls h;
+        balanced = λ i k.
+          let i_in = subst (λ n. i N.< n) (length-shift b dx dy) k in
+          let bal = c.balanced i i_in in
+          let p = plank_at b i in
+          let e = plank_at-shift b dx dy i i_in in
+          let cx : center_x (plank_at (shift b dx dy) i) ≡ center_x p + dx i =
+            ap center_x e ∙ slide p.x (dx i) ((size p.pose).dx / nat 2) in
+          let cy : center_y (plank_at (shift b dx dy) i) ≡ center_y p + dy i =
+            ap center_y e ∙ slide p.y (dy i) ((size p.pose).dy / nat 2) in
+          record {
+            lift =
+              gather (λ q. up_on i q) (λ l. load_on i l) (λ l r. r.lifts i) ls h ∙ bal.lift;
+            turn_x =
+              ap (λ k. total (all_pushes ls h) (λ q. up_on i q * (q.x - k))) cx
+              ∙ gather (λ q. up_on i q * (q.x - (center_x p + dx i)))
+                  (λ l. load_on i l * (l.x + mix_sum (length b) l dx - (center_x p + dx i)))
+                  (λ l r. r.turns_x i (center_x p + dx i)) ls h
+              ∙ no_turn b ls i dx (λ l. l.x) (center_x p) i_in bal bal.turn_x;
+            turn_y =
+              ap (λ k. total (all_pushes ls h) (λ q. up_on i q * (q.y - k))) cy
+              ∙ gather (λ q. up_on i q * (q.y - (center_y p + dy i)))
+                  (λ l. load_on i l * (l.y + mix_sum (length b) l dy - (center_y p + dy i)))
+                  (λ l r. r.turns_y i (center_y p + dy i)) ls h
+              ∙ no_turn b ls i dy (λ l. l.y) (center_y p) i_in bal bal.turn_y;
+          };
+      }
+    where
+      slide : (x d h : ℚ) → x + d + h ≡ x + h + d
+      slide x d h = ring (reify atoms) tt
+
+-- A passing solidity certificate makes the build solid (R3).
+pub solid-certificate_sound : (ε : ℚ) (b : Build) (ls : List Load)
+    → SolidCertificate ε b ls
+    → SolidWithin ε b
+solid-certificate_sound ε b ls c = record {
+  error_nonneg = c.error_nonneg;
+  stands = λ dx dy sx sy. stands_for ε b dx dy sx sy ls c;
+}

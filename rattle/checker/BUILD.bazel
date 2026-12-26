@@ -1,0 +1,18 @@
+load("@rattle//bazel:proofs.bzl", "rattle_logic")
+load("@rattle//bazel:rules.bzl", "rattle_library")
+
+rattle_logic(
+    name = "with_physics",
+    libraries = {
+        "//solver": "solver",
+        "//physics": "kapla",
+    },
+    visibility = ["//try_plans:__pkg__"],
+)
+
+rattle_library(
+    name = "checker",
+    visibility = ["//try_plans:__pkg__"],
+    logic = ":with_physics",
+    deps = ["@rattle//library/std"],
+)

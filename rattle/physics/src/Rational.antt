@@ -1,0 +1,126 @@
+-- Exact fractions as an ordered field, in the form that the solvers `ring` and `linarith` read.
+use native.Rat as Q
+from native.Rat use inv, max, min, nat, neg, ℚ, 𝟘, 𝟙, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌^◌, ◌≤◌
+from solver.Algebra use Field, Ring, Semiring
+from solver.Linarith use Linear
+use solver.Linarith
+from solver.Ordered use Ordered
+from solver.Records use field_of_dec
+from solver.Ring use Setting
+from std.Logic use inl, inr, ◌↔◌
+from std.Path use refl, subst, subst⁻¹, ◌∙◌, ◌≡◌
+
+abbrev pub ℚ_semiring : Semiring ℚ
+ℚ_semiring = record {
+  𝟘 = 𝟘;
+  𝟙 = 𝟙;
+  ◌+◌ = ◌+◌;
+  ◌*◌ = ◌*◌;
+  ◌^◌ = ◌^◌;
+  nat = nat;
+  recip = inv;
+  add_assoc = Q.add_assoc;
+  add_comm = Q.add_comm;
+  add-zero = Q.add-zero;
+  mul_assoc = Q.mul_assoc;
+  mul_comm = Q.mul_comm;
+  mul-one = Q.mul-one;
+  mul-zero = Q.mul-zero;
+  mul-add = Q.mul-add;
+  pow-zero = λ x. refl;
+  pow-suc = λ x n. Q.mul_comm x (x ^ n);
+  nat-zero = refl;
+  nat-suc = λ n. Q.nat-suc n ∙ Q.add_comm 𝟙 (nat n);
+}
+
+abbrev pub ℚ_ring : Ring ℚ
+ℚ_ring = record {
+  semiring = ℚ_semiring;
+  neg = neg;
+  ◌-◌ = ◌-◌;
+  add-neg = Q.add-neg;
+  sub-eq = λ x y. refl;
+}
+
+abbrev pub ℚ_field : Field ℚ
+ℚ_field =
+    field_of_dec ℚ_ring ◌/◌ (λ x y. refl) (λ x. Q.ℚ_discrete x 𝟘) Q.mul-inv Q.inv-zero
+
+-- The solver reads `x < y` as the negation of `y ≤ x`, which it is. Its own `<` is this sealed
+-- copy, so that it has only one way to read a strict order.
+pub Strict : ℚ → ℚ → Type 0
+Strict x y = ¬ (y ≤ x)
+
+pub strict_le : (x y : ℚ) → Strict x y → x ≤ y
+unfolding Strict
+strict_le x y h = Q.total y x h
+
+pub strict_not : (x y : ℚ) → Strict x y → ¬ (y ≤ x)
+unfolding Strict
+strict_not x y h = h
+
+pub not_strict : (x y : ℚ) → ¬ (y ≤ x) → Strict x y
+unfolding Strict
+not_strict x y h = h
+
+pub le_of_not_strict : (x y : ℚ) → ¬ Strict y x → x ≤ y
+unfolding Strict
+le_of_not_strict x y h = Q.stable x y h
+
+pub strict_mul : (x y : ℚ) → Strict 𝟘 x → Strict 𝟘 y → Strict 𝟘 (x * y)
+unfolding Strict
+strict_mul x y h k = Q.mul-pos x y h k
+
+pub strict_one : Strict 𝟘 𝟙
+unfolding Strict
+strict_one = Q.zero-lt-one
+
+abbrev pub ℚ_ordered : Ordered {0, 0} ℚ_ring
+ℚ_ordered = record {
+  ◌≤◌ = ◌≤◌;
+  ◌<◌ = Strict;
+  le_trans = Q.≤_trans;
+  le_antisymm = Q.≤_antisymm;
+  le_of_lt = strict_le;
+  not_le_of_lt = strict_not;
+  lt_of_not_le = not_strict;
+  le_of_not_lt = le_of_not_strict;
+  add-le-add_right = Q.add_mono;
+  mul_nonneg = Q.mul_nonneg;
+  mul_pos = strict_mul;
+  zero_lt_one = strict_one;
+}
+
+-- what `linarith (over L & ..)` takes
+abbrev pub L : Linear {0, 0} ℚ
+L = Linarith.of_field ℚ_field ℚ_ordered
+
+-- what `ring` finds by itself, once this is imported
+instance abbrev pub ℚ_setting : Setting ℚ
+ℚ_setting = L.T
+
+pub max-≤ : (a b c : ℚ) → (max a b ≤ c) ↔ ((a ≤ c) × (b ≤ c))
+max-≤ a b c = elim (Q.≤_dec a b) [
+  inl h ↦
+      let e : max a b ≡ b = Q.max-eq_right a b h in
+      (λ k. let k' : b ≤ c = subst (λ t. t ≤ c) e k in (Q.≤_trans a b c h k', k'),
+       λ k. subst⁻¹ (λ t. t ≤ c) e k.1)
+  | inr h ↦
+      let h' : b ≤ a = Q.total a b h in
+      let e : max a b ≡ a = Q.max-eq_left a b h' in
+      (λ k. let k' : a ≤ c = subst (λ t. t ≤ c) e k in (k', Q.≤_trans b a c h' k'),
+       λ k. subst⁻¹ (λ t. t ≤ c) e k.0)
+]
+
+pub ≤-min : (a b c : ℚ) → (c ≤ min a b) ↔ ((c ≤ a) × (c ≤ b))
+≤-min a b c = elim (Q.≤_dec a b) [
+  inl h ↦
+      let e : min a b ≡ a = Q.min-eq_left a b h in
+      (λ k. let k' : c ≤ a = subst (λ t. c ≤ t) e k in (k', Q.≤_trans c a b k' h),
+       λ k. subst⁻¹ (λ t. c ≤ t) e k.0)
+  | inr h ↦
+      let h' : b ≤ a = Q.total a b h in
+      let e : min a b ≡ b = Q.min-eq_right a b h' in
+      (λ k. let k' : c ≤ b = subst (λ t. c ≤ t) e k in (Q.≤_trans c b a k' h', k'),
+       λ k. subst⁻¹ (λ t. c ≤ t) e k.1)
+]

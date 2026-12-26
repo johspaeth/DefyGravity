@@ -1,0 +1,80 @@
+#![dialect(Rust)]
+
+//! Reads plans from standard input, one per line, and prints `stands` or `no` for each.
+//!
+//! A line has only whole numbers: k w, the number of planks, a pose (0 to 5) and x y z for each
+//! plank, the number of pushes, and for each push: upper plank, lower plank (-1 for the ground),
+//! x y force. Reading is not proved right, only safe. The answer comes from `checker::stands`.
+
+use checker::{stands, Block, Contact, Pose, Under};
+use std::io;
+
+fn pose_of(n: i64) -> Option<Pose> {
+    match n {
+        0 => Some(Pose::FlatX),
+        1 => Some(Pose::FlatY),
+        2 => Some(Pose::EdgeX),
+        3 => Some(Pose::EdgeY),
+        4 => Some(Pose::StandFacingY),
+        5 => Some(Pose::StandFacingX),
+        _ => None,
+    }
+}
+
+fn answer(numbers: &[i64]) -> Option<bool> {
+    let mut at = 0;
+    let mut next = || -> Option<i64> {
+        let n = numbers.get(at).copied();
+        at += 1;
+        n
+    };
+    let k = u32::try_from(next()?).ok()?;
+    let w = u32::try_from(next()?).ok()?;
+    let mut blocks: Vec<Block> = Vec::new();
+    for _ in 0..next()? {
+        blocks.push(Block {
+            pose: pose_of(next()?)?,
+            x: i32::try_from(next()?).ok()?,
+            y: i32::try_from(next()?).ok()?,
+            z: i32::try_from(next()?).ok()?,
+        });
+    }
+    let mut pushes: Vec<Contact> = Vec::new();
+    for _ in 0..next()? {
+        let upper = usize::try_from(next()?).ok()?;
+        let lower = next()?;
+        let under = if lower == -1 { Under::Ground } else { Under::Plank(usize::try_from(lower).ok()?) };
+        pushes.push(Contact {
+            upper,
+            under,
+            x: i32::try_from(next()?).ok()?,
+            y: i32::try_from(next()?).ok()?,
+            force: u32::try_from(next()?).ok()?,
+        });
+    }
+    Some(stands(k, w, &blocks, &pushes))
+}
+
+fn main() {
+    let mut line = String::new();
+    loop {
+        line.clear();
+        match io::stdin().read_line(&mut line) {
+            Ok(0) | Err(_) => return,
+            Ok(_) => {}
+        }
+        let mut numbers: Vec<i64> = Vec::new();
+        let mut is_plan = true;
+        for word in line.split_whitespace() {
+            match word.parse::<i64>() {
+                Ok(n) => numbers.push(n),
+                Err(_) => is_plan = false,
+            }
+        }
+        match if is_plan { answer(&numbers) } else { None } {
+            Some(true) => println!("stands"),
+            Some(false) => println!("no"),
+            None => println!("unreadable"),
+        }
+    }
+}

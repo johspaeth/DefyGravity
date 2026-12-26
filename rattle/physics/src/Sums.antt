@@ -1,0 +1,134 @@
+-- Sums of fractions over a list and over 0, .., n - 1.
+from Prim.Native.Nat use suc, zero, ℕ
+use Prim.Native.Nat as N
+from native.Bool use eqb
+from native.Decide use ℕ_discrete
+from native.Rat use ℚ, 𝟘, ◌*◌, ◌+◌, ◌-◌, ◌≤◌
+from kapla.Rational use L, ℚ_setting
+from solver.Linarith use found, linarith, over, ◌&◌
+from solver.Ring use atoms, ring
+from std.Bool use Bool, false, true
+from std.List use List, [], ◌∷◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+-- `P` holds for every member of the list.
+abbrev pub All {ℓ} : {A : Type ℓ} → (A → Type 0) → List A → Type 0
+All P [] = Unit
+All P (x ∷ xs) = P x × All P xs
+
+-- The sum of `f x` over the members `x` of the list.
+abbrev pub total {ℓ} : {A : Type ℓ} → List A → (A → ℚ) → ℚ
+total [] f = 𝟘
+total (x ∷ xs) f = f x + total xs f
+
+-- f 0 + .. + f (n - 1)
+abbrev pub total_below : ℕ → (ℕ → ℚ) → ℚ
+total_below zero f = 𝟘
+total_below (suc n) f = total_below n f + f n
+
+-- `x` if the test passes, and else 0
+abbrev pub pick : Bool → ℚ → ℚ
+pick true x = x
+pick false x = 𝟘
+
+mod _ {ℓ} {A : Type ℓ} where
+  pub total-congr : (xs : List A) (f g : A → ℚ) → All (λ x. f x ≡ g x) xs → total xs f ≡ total xs g
+  total-congr [] f g h = refl
+  total-congr (x ∷ xs) f g h =
+      ap (λ a. a + total xs f) h.0 ∙ ap (λ a. g x + a) (total-congr xs f g h.1)
+
+  pub all : {P : A → Type 0} → ((x : A) → P x) → (xs : List A) → All P xs
+  all h [] = tt
+  all h (x ∷ xs) = (h x, all h xs)
+
+  pub all-map : {P Q : A → Type 0} → ((x : A) → P x → Q x) → (xs : List A) → All P xs → All Q xs
+  all-map h [] a = tt
+  all-map h (x ∷ xs) a = (h x a.0, all-map h xs a.1)
+
+  pub total-add : (xs : List A) (f g : A → ℚ) → total xs (λ x. f x + g x) ≡ total xs f + total xs g
+  total-add [] f g = ring (reify atoms) tt
+  total-add (x ∷ xs) f g =
+      ap (λ a. f x + g x + a) (total-add xs f g) ∙ ring (reify atoms) tt
+
+  pub total-sub : (xs : List A) (f g : A → ℚ) → total xs (λ x. f x - g x) ≡ total xs f - total xs g
+  total-sub [] f g = ring (reify atoms) tt
+  total-sub (x ∷ xs) f g =
+      ap (λ a. f x - g x + a) (total-sub xs f g) ∙ ring (reify atoms) tt
+
+  pub total-mul : (xs : List A) (c : ℚ) (f : A → ℚ) → total xs (λ x. c * f x) ≡ c * total xs f
+  total-mul [] c f = ring (reify atoms) tt
+  total-mul (x ∷ xs) c f = ap (λ a. c * f x + a) (total-mul xs c f) ∙ ring (reify atoms) tt
+
+  pub total-zero : (xs : List A) → total xs (λ _. 𝟘) ≡ 𝟘
+  total-zero [] = refl
+  total-zero (x ∷ xs) = ap (λ a. 𝟘 + a) (total-zero xs) ∙ ring (reify atoms) tt
+
+  pub total_nonneg : (xs : List A) (f : A → ℚ) → All (λ x. 𝟘 ≤ f x) xs → 𝟘 ≤ total xs f
+  total_nonneg [] f h = linarith (over L) (reify atoms) found tt
+  total_nonneg (x ∷ xs) f h =
+      let first : 𝟘 ≤ f x = h.0 in
+      let rest : 𝟘 ≤ total xs f = total_nonneg xs f h.1 in
+      linarith (over L & first & rest) (reify atoms) found tt
+
+pub below-congr : (n : ℕ) (f g : ℕ → ℚ) → ((i : ℕ) → i N.< n → f i ≡ g i)
+    → total_below n f ≡ total_below n g
+below-congr zero f g h = refl
+below-congr (suc n) f g h =
+    ap (λ a. a + f n) (below-congr n f g λ i l. h i omega) ∙ ap (λ a. total_below n g + a) (h n omega)
+
+pub below-add : (n : ℕ) (f g : ℕ → ℚ)
+    → total_below n (λ i. f i + g i) ≡ total_below n f + total_below n g
+below-add zero f g = ring (reify atoms) tt
+below-add (suc n) f g = ap (λ a. a + (f n + g n)) (below-add n f g) ∙ ring (reify atoms) tt
+
+pub below-sub : (n : ℕ) (f g : ℕ → ℚ)
+    → total_below n (λ i. f i - g i) ≡ total_below n f - total_below n g
+below-sub zero f g = ring (reify atoms) tt
+below-sub (suc n) f g = ap (λ a. a + (f n - g n)) (below-sub n f g) ∙ ring (reify atoms) tt
+
+pub below-mul : (n : ℕ) (c : ℚ) (f : ℕ → ℚ) → total_below n (λ i. c * f i) ≡ c * total_below n f
+below-mul zero c f = ring (reify atoms) tt
+below-mul (suc n) c f = ap (λ a. a + c * f n) (below-mul n c f) ∙ ring (reify atoms) tt
+
+pub below-zero : (n : ℕ) → total_below n (λ _. 𝟘) ≡ 𝟘
+below-zero zero = refl
+below-zero (suc n) = ap (λ a. a + 𝟘) (below-zero n) ∙ ring (reify atoms) tt
+
+-- Two sums can be done in either order.
+pub exchange {ℓ} : {A : Type ℓ} (n : ℕ) (xs : List A) (f : ℕ → A → ℚ)
+    → total_below n (λ i. total xs (f i)) ≡ total xs (λ x. total_below n λ i. f i x)
+exchange n [] f = below-zero n
+exchange n (x ∷ xs) f =
+    below-add n (λ i. f i x) (λ i. total xs (f i))
+    ∙ ap (λ a. total_below n (λ i. f i x) + a) (exchange n xs f)
+
+pub eqb-same : (a : ℕ) → eqb a a ≡ true
+eqb-same a = grind
+
+pub eqb-other : (a b : ℕ) → (a ≡ b → ⊥) → eqb a b ≡ false
+eqb-other a b h = grind
+
+nothing_picked : (n a : ℕ) (f : ℕ → ℚ) → n N.≤ a → total_below n (λ i. pick (eqb a i) (f i)) ≡ 𝟘
+nothing_picked n a f h =
+    below-congr n (λ i. pick (eqb a i) (f i)) (λ _. 𝟘)
+      (λ i l. ap (λ t. pick t (f i)) (eqb-other a i λ e. omega (e, l, h)))
+    ∙ below-zero n
+
+-- A sum whose terms are 0 except at `a` is the term at `a`.
+pub below-single : (n a : ℕ) → a N.< n → (f : ℕ → ℚ)
+    → total_below n (λ i. pick (eqb a i) (f i)) ≡ f a
+below-single zero a h f = absurd omega
+below-single (suc n) a h f = go (ℕ_discrete a n) λ l. below-single n a l f
+  where
+    go : Dec (a ≡ n)
+        → (a N.< n → total_below n (λ i. pick (eqb a i) (f i)) ≡ f a)
+        → total_below n (λ i. pick (eqb a i) (f i)) + pick (eqb a n) (f n) ≡ f a
+    go (yes e) before =
+        ap (λ t. t + pick (eqb a n) (f n)) (nothing_picked n a f (omega e))
+        ∙ ap (λ m. 𝟘 + pick (eqb a m) (f m)) (sym e)
+        ∙ ap (λ t. 𝟘 + pick t (f a)) (eqb-same a)
+        ∙ ring (reify atoms) tt
+    go (no e) before =
+        ap (λ t. t + pick (eqb a n) (f n)) (before (omega (h, e)))
+        ∙ ap (λ t. f a + pick t (f n)) (eqb-other a n e)
+        ∙ ring (reify atoms) tt

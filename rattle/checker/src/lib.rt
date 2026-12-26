@@ -1,0 +1,220 @@
+#![targets("x86_64-linux")]
+#![total]
+
+//! Checks a plan of pushes that is meant to show that a build of planks stands.
+//!
+//! All numbers are integers. Coordinates count cells, with `k` cells to one plank thickness, and
+//! forces count grains, with `w` grains to the weight of one plank. If `stands` says yes, the build
+//! is stable in the sense of `Stable`, which speaks of exact fractions. A "no" promises nothing:
+//! the plan may be wrong, or its numbers may be too large for 64 bits.
+
+ghost { use native.Int as Z };
+ghost { from kapla.Grid use GoodBalance, GoodPush, Rests, far_x, far_y, far_z, grains_on };
+ghost { from kapla.Grid use build_of, deep, tall, wide };
+ghost { from kapla.Rules use InBuild, Stable };
+ghost { from Rattle.checker.specs.Meaning use between, blocks_of, cells, grains, plan_of, pose, support, whole };
+
+#[derive(Clone, Copy)]
+pub enum Pose {
+    FlatX,
+    FlatY,
+    EdgeX,
+    EdgeY,
+    StandFacingY,
+    StandFacingX,
+}
+
+/// A plank, by its pose and its lowest corner.
+#[derive(Clone, Copy)]
+pub struct Block {
+    pub pose: Pose,
+    pub x: i32,
+    pub y: i32,
+    pub z: i32,
+}
+
+/// What a plank rests on: the ground, or the plank with this number.
+#[derive(Clone, Copy)]
+pub enum Under {
+    Ground,
+    Plank(usize),
+}
+
+/// A push of `force` grains at the point (x, y), up on plank `upper` and down on what is under it.
+#[derive(Clone, Copy)]
+pub struct Contact {
+    pub upper: usize,
+    pub under: Under,
+    pub x: i32,
+    pub y: i32,
+    pub force: u32,
+}
+
+fn width(p: Pose) -> u32
+    ensures { result ≡ wide (pose p) }
+    ensures small { result ≤ 15 }
+{
+    match p {
+        Pose::FlatX => 15,
+        Pose::FlatY => 3,
+        Pose::EdgeX => 15,
+        Pose::EdgeY => 1,
+        Pose::StandFacingY => 3,
+        Pose::StandFacingX => 1,
+    }
+}
+
+fn depth(p: Pose) -> u32
+    ensures { result ≡ deep (pose p) }
+    ensures small { result ≤ 15 }
+{
+    match p {
+        Pose::FlatX => 3,
+        Pose::FlatY => 15,
+        Pose::EdgeX => 1,
+        Pose::EdgeY => 15,
+        Pose::StandFacingY => 1,
+        Pose::StandFacingX => 3,
+    }
+}
+
+fn height(p: Pose) -> u32
+    ensures { result ≡ tall (pose p) }
+    ensures small { result ≤ 15 }
+{
+    match p {
+        Pose::FlatX => 1,
+        Pose::FlatY => 1,
+        Pose::EdgeX => 3,
+        Pose::EdgeY => 3,
+        Pose::StandFacingY => 15,
+        Pose::StandFacingX => 15,
+    }
+}
+
+/// Where a side of `n` thicknesses ends that starts at `start`.
+fn end(start: i32, k: u32, n: u32) -> i64
+    requires { n ≤ 15 }
+    ensures { whole result ≡ whole start Z.+ Z.of_nat (k * n) }
+    ensures low { pos 0 -ℤ pos (2 ^ 31) ≤ℤ result }
+    ensures high { result ≤ℤ pos (2 ^ 36) }
+{
+    let length = k as i64 * n as i64;
+    start as i64 + length
+}
+
+/// Is `x` an end of the stretch that [a0, a1] and [b0, b1] share, and is that stretch not empty?
+fn at_shared_end(a0: i64, a1: i64, b0: i64, b1: i64, x: i64) -> bool
+    ensures { result ≡ true → between (whole a0) (whole a1) (whole b0) (whole b1) (whole x) }
+{
+    let low = if a0 < b0 { b0 } else { a0 };
+    let high = if a1 < b1 { a1 } else { b1 };
+    low < high && (x == low || x == high)
+}
+
+/// Does plank `u` rest on `under`, with (x, y) a corner of the patch where they touch?
+fn rests(k: u32, blocks: &[Block], u: Block, under: Under, x: i32, y: i32) -> bool
+    ensures { result ≡ true → Rests k (blocks_of blocks.now) (cells u) (support under) (whole x) (whole y) }
+    ensures inside { result ≡ true → InBuild (length blocks.now) (support under) }
+{
+    let far_x = end(u.x, k, width(u.pose));
+    let far_y = end(u.y, k, depth(u.pose));
+    match under {
+        Under::Ground => {
+            u.z == 0
+                && (x == u.x || x as i64 == far_x)
+                && (y == u.y || y as i64 == far_y)
+        }
+        Under::Plank(j) => {
+            if j >= blocks.len() {
+                return false;
+            }
+            let v = blocks[j];
+            u.z as i64 == end(v.z, k, height(v.pose))
+                && at_shared_end(u.x as i64, far_x, v.x as i64, end(v.x, k, width(v.pose)), x as i64)
+                && at_shared_end(u.y as i64, far_y, v.y as i64, end(v.y, k, depth(v.pose)), y as i64)
+        }
+    }
+}
+
+/// Does this push start on a plank of the build, and stand at a corner of what the plank rests on?
+fn is_good(k: u32, blocks: &[Block], p: Contact) -> bool
+    ensures { result ≡ true → GoodPush k (blocks_of blocks.now) (grains p) }
+{
+    if p.upper >= blocks.len() {
+        return false;
+    }
+    rests(k, blocks, blocks[p.upper], p.under, p.x, p.y)
+}
+
+/// How many grains the push lifts plank `i` by.
+fn lifted(i: usize, p: Contact) -> i64
+    ensures { whole result ≡ grains_on i (grains p) }
+{
+    let up = if p.upper == i { p.force as i64 } else { 0 };
+    let down = match p.under {
+        Under::Ground => 0,
+        Under::Plank(j) => if j == i { p.force as i64 } else { 0 },
+    };
+    up - down
+}
+
+/// Adds the turning effect of `force` grains at `x` about the point `middle / 2`.
+/// It gives up if a number gets too large.
+fn add_turn(sum: i64, force: i64, x: i32, middle: i64) -> Option<i64>
+    requires low { pos 0 -ℤ pos (2 ^ 40) ≤ℤ middle }
+    requires high { middle ≤ℤ pos (2 ^ 40) }
+    ensures {
+        (after : ℤ) → result ≡ Some after
+          → whole after ≡ whole sum Z.+ whole force Z.* (whole x Z.+ whole x Z.- whole middle)
+    }
+{
+    let arm = x as i64 + x as i64 - middle;
+    let Some(turn) = force.checked_mul(arm) else { return None };
+    sum.checked_add(turn)
+}
+
+/// Do the pushes on plank `i` carry its weight, without turning it?
+fn is_balanced(k: u32, w: u32, blocks: &[Block], pushes: &[Contact], i: usize) -> bool
+    requires { i < length blocks.now }
+    ensures { result ≡ true → GoodBalance k w (blocks_of blocks.now) (plan_of pushes.now) i }
+{
+    let b = blocks[i];
+    let middle_x = b.x as i64 + end(b.x, k, width(b.pose));
+    let middle_y = b.y as i64 + end(b.y, k, depth(b.pose));
+    let mut lift: i64 = 0;
+    let mut turn_x: i64 = 0;
+    let mut turn_y: i64 = 0;
+    for &p in pushes {
+        let force = lifted(i, p);
+        let Some(next) = lift.checked_add(force) else { return false };
+        let Some(next_x) = add_turn(turn_x, force, p.x, middle_x) else { return false };
+        let Some(next_y) = add_turn(turn_y, force, p.y, middle_y) else { return false };
+        lift = next;
+        turn_x = next_x;
+        turn_y = next_y;
+    }
+    lift == w as i64 && turn_x == 0 && turn_y == 0
+}
+
+/// Does this plan of pushes show that the build stands? Yes means that it does.
+pub fn stands(k: u32, w: u32, blocks: &[Block], pushes: &[Contact]) -> bool
+    ensures { result ≡ true → Stable (build_of k (blocks_of blocks.now)) }
+{
+    if k == 0 || w == 0 {
+        return false;
+    }
+    for &p in pushes {
+        if !is_good(k, blocks, p) {
+            return false;
+        }
+    }
+    let mut i = 0;
+    while i < blocks.len() {
+        if !is_balanced(k, w, blocks, pushes, i) {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}

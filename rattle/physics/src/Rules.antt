@@ -1,0 +1,98 @@
+-- The physics rules (P1-P3, C1-C4, F1-F4, S1-S4 of `spec/physics-rules.md`).
+-- Read this file and `Geometry` to know what "well-formed" and "stable" mean.
+-- Port of `specs/KaplaSpecs/PhysicsRules/Rules.lean`.
+from Prim.Native.Nat use ℕ
+use Prim.Native.Nat as N
+from kapla.Geometry use
+    Build, HasArea, Plank, Rect, center_x, center_y, footprint, inter, plank_at,
+    top, x1, y1
+from kapla.Sums use All, pick, total
+from native.Bool use eqb
+from native.List use length
+from native.Rat use ℚ, 𝟘, 𝟙, ◌*◌, ◌-◌, ◌<◌, ◌≤◌
+from std.Bool use Bool, false
+from std.List use List
+from std.Logic use ◌⊎◌
+from std.Path use ◌≡◌
+
+-- Two planks share some inside space: their boxes overlap by more than a face, edge or
+-- corner along all three axes.
+abbrev pub Overlap : Plank → Plank → Type 0
+Overlap a b =
+    ((a.x < x1 b) × (b.x < x1 a)) × ((a.y < y1 b) × (b.y < y1 a)) × ((a.z < top b) × (b.z < top a))
+
+-- What a plank can rest on: the ground, or plank number `j`.
+pub data Support : Type 0 where
+  ground : Support
+  plank : ℕ → Support
+
+-- C1-C3. Plank `i` rests on support `s` over the contact patch `r`.
+-- On the ground: its bottom is at height 0, and the patch is its whole footprint.
+-- On plank `j`: its bottom is at the height of the top of `j`, and the patch is the overlap of
+-- the two footprints, which has an area bigger than zero.
+abbrev pub RestsOver : Build → ℕ → Support → Rect → Type 0
+RestsOver b i ground r = ((plank_at b i).z ≡ 𝟘) × (r ≡ footprint (plank_at b i))
+RestsOver b i (plank j) r =
+    ((plank_at b i).z ≡ top (plank_at b j))
+    × (r ≡ inter (footprint (plank_at b i)) (footprint (plank_at b j)))
+    × HasArea r
+
+-- The support is the ground or a plank of a build of `n` planks.
+abbrev pub InBuild : ℕ → Support → Type 0
+InBuild n ground = Unit
+InBuild n (plank j) = j N.< n
+
+-- The build is well-formed (P1-P3): no two planks share inside space, every plank is above
+-- the ground, and every plank rests on the ground or on another plank.
+pub record WellFormed (b : Build) : Type 0 where
+  pub no_overlap : (i j : ℕ) → i N.< length b → j N.< length b → (i ≡ j → ⊥)
+      → ¬ Overlap (plank_at b i) (plank_at b j)
+  pub above_ground : (i : ℕ) → i N.< length b → 𝟘 ≤ (plank_at b i).z
+  pub resting : (i : ℕ) → i N.< length b
+      → (s : Support) × InBuild (length b) s × ((r : Rect) × RestsOver b i s r)
+
+-- F2, F4. One push at a corner of a contact patch: plank `upper` is pushed up with strength
+-- `force` at the point `(x, y)`, and its support `lower` is pushed down as strongly.
+-- Each plank weighs 1 (B2), so forces are measured in plank weights.
+pub record Push : Type 0 where
+  pub upper : ℕ
+  pub lower : Support
+  pub x : ℚ
+  pub y : ℚ
+  pub force : ℚ
+
+-- `(x, y)` is one of the four corners of the rectangle.
+abbrev pub IsCorner : Rect → ℚ → ℚ → Type 0
+IsCorner r x y = ((x ≡ r.x0) ⊎ (x ≡ r.x1)) × ((y ≡ r.y0) ⊎ (y ≡ r.y1))
+
+-- F2, F4. The push is allowed: it pushes, never pulls; it is between planks of the build; and
+-- it sits at a corner of the patch where `upper` rests on `lower`.
+pub record Allowed (b : Build) (p : Push) : Type 0 where
+  pub pushes : 𝟘 ≤ p.force
+  pub upper_in : p.upper N.< length b
+  pub lower_in : InBuild (length b) p.lower
+  pub patch : Rect
+  pub rests : RestsOver b p.upper p.lower patch
+  pub at_corner : IsCorner patch p.x p.y
+
+abbrev pub is_plank : Support → ℕ → Bool
+is_plank ground i = false
+is_plank (plank j) i = eqb j i
+
+-- How much push `p` lifts plank `i`: `force` if `i` is the upper plank, minus `force` if it is
+-- the lower plank, and 0 otherwise.
+abbrev pub up_on : ℕ → Push → ℚ
+up_on i p = pick (eqb p.upper i) p.force - pick (is_plank p.lower i) p.force
+
+-- S1. The pushes balance plank `i`: the net push up is its weight, 1, and they do not turn it
+-- about its centre along either axis.
+pub record Balanced (b : Build) (ps : List Push) (i : ℕ) : Type 0 where
+  pub lift : total ps (λ p. up_on i p) ≡ 𝟙
+  pub turn_x : total ps (λ p. up_on i p * (p.x - center_x (plank_at b i))) ≡ 𝟘
+  pub turn_y : total ps (λ p. up_on i p * (p.y - center_y (plank_at b i))) ≡ 𝟘
+
+-- S2. The build is stable: some choice of allowed pushes balances every plank at once.
+pub record Stable (b : Build) : Type 0 where
+  pub pushes : List Push
+  pub allowed : All (Allowed b) pushes
+  pub balanced : (i : ℕ) → i N.< length b → Balanced b pushes i

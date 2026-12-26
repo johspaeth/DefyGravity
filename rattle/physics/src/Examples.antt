@@ -1,0 +1,125 @@
+-- Small builds that show what the main theorems say: one that stands and one that falls.
+-- They are E2 and E4 of `spec/physics-rules.md`.
+from Prim.Native.Nat use suc, zero, ℕ
+use Prim.Native.Nat as N
+from kapla.Certificates use Motion, rise, still
+from kapla.Geometry use AtCorners, Build, Rect, flat_x
+from kapla.Grid use Cells, GoodBalance, GoodPush, Grains, build_of, grid_sound
+from kapla.Proofs use fall-certificate_sound
+from kapla.Rules use InBuild, RestsOver, Stable, Support, ground, plank
+from kapla.Sums use All
+use native.Int as Z
+from native.Int use of_nat
+from native.List use length
+use native.Rat as Q
+from native.Rat use inv, nat, neg, 𝟘, 𝟙, ◌≤◌
+from std.List use List, [], ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, refl, subst, subst⁻¹, ◌∙◌, ◌≡◌
+
+-- E2: a flat plank on a flat plank, 5 further along `x`. In whole thicknesses.
+pub e2 : List Cells
+e2 =
+    [ record { pose = flat_x; x = of_nat 0; y = of_nat 0; z = of_nat 0 },
+      record { pose = flat_x; x = of_nat 5; y = of_nat 0; z = of_nat 1 } ]
+
+-- E4: the same with the upper plank 8 along, so that its centre is past the end of the lower one.
+pub e4 : Build
+e4 =
+    [ record { pose = flat_x; x = 𝟘; y = 𝟘; z = 𝟘 },
+      record { pose = flat_x; x = nat 8; y = 𝟘; z = 𝟙 } ]
+
+-- The upper plank tips over the end of the lower one, and its centre goes down.
+pub tipping : List Motion
+tipping = [ still, record { lift = neg (inv (nat 2)); tilt_x = neg 𝟙; tilt_y = 𝟘 } ]
+
+-- The build E4 is not stable, so `Stable` does rule out a bad build.
+pub e4_falls : ¬ Stable e4
+unfolding Q.computes e4 tipping
+e4_falls = fall-certificate_sound e4 tipping (record { no_push_into = into; falls = λ h. h })
+  where
+    into : (i : ℕ) (s : Support) (r : Rect)
+        → i N.< length e4
+        → InBuild (length e4) s
+        → RestsOver e4 i s r
+        → AtCorners (λ x y. rise e4 tipping s x y ≤ rise e4 tipping (plank i) x y) r
+    into zero ground r hi hs h =
+        subst⁻¹
+          (AtCorners (λ x y. rise e4 tipping ground x y ≤ rise e4 tipping (plank 0) x y))
+          h.1 (tt, tt, tt, tt)
+    into zero (plank zero) r hi hs h = absurd (subst (λ a. a ≤ 𝟘) h.0 tt)
+    into zero (plank (suc zero)) r hi hs h = absurd (subst (λ a. a ≤ 𝟘) h.0 tt)
+    into (suc zero) ground r hi hs h = absurd (subst (λ a. 𝟙 ≤ a) h.0 tt)
+    into (suc zero) (plank zero) r hi hs h =
+        subst⁻¹
+          (AtCorners (λ x y. rise e4 tipping (plank 0) x y ≤ rise e4 tipping (plank 1) x y))
+          h.1 (tt, tt, tt, tt)
+    into (suc zero) (plank (suc zero)) r hi hs h = absurd (subst (λ a. a ≤ 𝟙) h.0 tt)
+    into (suc (suc i)) s r hi hs h = absurd omega
+    into i (plank (suc (suc j))) r hi hs h = absurd omega
+
+-- Pushes for E2, in twelfths of a plank's weight.
+abbrev from_ground : (x y force : ℕ) → Grains
+from_ground x y f = record { upper = 0; lower = ground; x = of_nat x; y = of_nat y; force = f }
+
+abbrev between_planks : (x y force : ℕ) → Grains
+between_planks x y f =
+    record { upper = 1; lower = plank 0; x = of_nat x; y = of_nat y; force = f }
+
+pub e2_pushes : List Grains
+e2_pushes =
+    [ from_ground 0 3 8, from_ground 15 3 4, from_ground 15 0 12, between_planks 5 3 3,
+      between_planks 15 3 3, between_planks 15 0 6 ]
+
+-- The build E2 is stable, so the conditions of `grid_sound` can be met.
+pub e2_stands : Stable (build_of 1 e2)
+unfolding e2 e2_pushes Z.computes
+e2_stands = grid_sound 1 12 omega omega e2 e2_pushes good balanced
+  where
+    le : (m n : ℕ) → m N.≤ n → of_nat m Z.≤ of_nat n
+    le m n h = omega (Z.linear, h)
+
+    on_ground : (x y f : ℕ)
+        → ((x ≡ 0) ⊎ (x ≡ 15))
+        → ((y ≡ 0) ⊎ (y ≡ 3))
+        → GoodPush 1 e2 (from_ground x y f)
+    on_ground x y f hx hy = record {
+      upper_in = omega;
+      lower_in = tt;
+      rests =
+        (refl,
+         elim hx [ inl e ↦ inl (ap of_nat e) | inr e ↦ inr (ap of_nat e ∙ omega Z.linear) ],
+         elim hy [ inl e ↦ inl (ap of_nat e) | inr e ↦ inr (ap of_nat e ∙ omega Z.linear) ]);
+    }
+
+    on_plank : (x y f : ℕ)
+        → ((x ≡ 5) ⊎ (x ≡ 15))
+        → ((y ≡ 0) ⊎ (y ≡ 3))
+        → GoodPush 1 e2 (between_planks x y f)
+    on_plank x y f hx hy = record {
+      upper_in = omega;
+      lower_in = omega;
+      rests =
+        (omega Z.linear,
+         (of_nat 5, of_nat 15, (le 5 5 omega, le 0 5 omega, inl refl),
+          (omega Z.linear, omega Z.linear, inr (omega Z.linear)), omega Z.linear,
+          elim hx [ inl e ↦ inl (ap of_nat e) | inr e ↦ inr (ap of_nat e) ]),
+         (of_nat 0, of_nat 3, (le 0 0 omega, le 0 0 omega, inr refl),
+          (omega Z.linear, omega Z.linear, inr (omega Z.linear)), omega Z.linear,
+          elim hy [ inl e ↦ inl (ap of_nat e) | inr e ↦ inr (ap of_nat e) ]));
+    }
+
+    good : All (GoodPush 1 e2) e2_pushes
+    good =
+        (on_ground 0 3 8 (inl refl) (inr refl),
+         (on_ground 15 3 4 (inr refl) (inr refl),
+          (on_ground 15 0 12 (inr refl) (inl refl),
+           (on_plank 5 3 3 (inl refl) (inr refl),
+            (on_plank 15 3 3 (inr refl) (inr refl), (on_plank 15 0 6 (inr refl) (inl refl), tt))))))
+
+    balanced : (i : ℕ) → i N.< length e2 → GoodBalance 1 12 e2 e2_pushes i
+    balanced zero h =
+        record { lift = omega Z.linear; turn_x = refl; turn_y = refl }
+    balanced (suc zero) h =
+        record { lift = omega Z.linear; turn_x = refl; turn_y = refl }
+    balanced (suc (suc i)) h = absurd omega

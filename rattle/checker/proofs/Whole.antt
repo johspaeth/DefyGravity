@@ -1,0 +1,41 @@
+-- Moving sums, products and comparisons from Rattle's integers to the physics library's.
+from Prim.Native.Nat use suc, ℕ
+use Prim.Native.Nat as N
+from RattleIntegers.Integer use
+    ltb_ℤ, eqb_ℤ, negative_part, negsuc, pos, positive_part, ℤ, ◌*ℤ◌, ◌+ℤ◌, ◌-ℤ◌, ◌<ℤ◌, ◌≤ℤ◌
+from RattleIntegers.Proofs.Integer use integers
+from Rattle.checker.specs.Meaning use whole
+use native.Int as Z
+from native.Int use linear
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+pub up-whole : (a : ℤ) → Z.up (whole a) ≡ positive_part a
+up-whole (pos n) = Z.up-of_nat n
+up-whole (negsuc n) = Z.up-neg_succ n
+
+pub down-whole : (a : ℤ) → Z.down (whole a) ≡ negative_part a
+down-whole (pos n) = Z.down-of_nat n
+down-whole (negsuc n) = Z.down-neg_succ n
+
+pub whole-add : (a b : ℤ) → whole (a +ℤ b) ≡ whole a Z.+ whole b
+whole-add a b =
+    omega (linear, integers, up-whole a, down-whole a, up-whole b, down-whole b, up-whole (a +ℤ b),
+      down-whole (a +ℤ b))
+
+pub whole-sub : (a b : ℤ) → whole (a -ℤ b) ≡ whole a Z.- whole b
+whole-sub a b =
+    omega (linear, integers, up-whole a, down-whole a, up-whole b, down-whole b, up-whole (a -ℤ b),
+      down-whole (a -ℤ b))
+
+pub whole-mul : (a b : ℤ) → whole (a *ℤ b) ≡ whole a Z.* whole b
+whole-mul a b =
+    Z.of_parts _ _
+      (simp (up-whole, down-whole, Z.up-mul, Z.down-mul, integers) omega)
+
+pub whole-≤ : (a b : ℤ) → a ≤ℤ b → whole a Z.≤ whole b
+whole-≤ a b h =
+    omega (linear, h.by_parts, up-whole a, down-whole a, up-whole b, down-whole b)
+
+pub whole-< : (a b : ℤ) → a <ℤ b → whole a Z.< whole b
+whole-< a b h =
+    omega (linear, h.by_parts, up-whole a, down-whole a, up-whole b, down-whole b)

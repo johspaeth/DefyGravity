@@ -1,0 +1,28 @@
+-- The larger and the smaller of two numbers, as the program finds them.
+from Rattle.checker.crate.proofs.Whole use whole-≤, whole-<
+from Rattle.checker.specs.Meaning use whole
+from RattleIntegers.Integer use ℤ, ◌<ℤ◌, ◌≤ℤ◌
+from kapla.Grid use IsMax, IsMin
+use native.Int as Z
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use refl, subst⁻¹, ◌≡◌
+
+pub larger : (a b m : ℤ)
+    → (((a <ℤ b) × (m ≡ b)) ⊎ ((b ≤ℤ a) × (m ≡ a)))
+    → IsMax (whole a) (whole b) (whole m)
+larger a b m (inl (lt, e)) =
+    subst⁻¹ (λ m. IsMax (whole a) (whole b) (whole m)) e
+      (Z.≤_of_< (whole-< a b lt), Z.≤_refl (whole b), inr refl)
+larger a b m (inr (le, e)) =
+    subst⁻¹ (λ m. IsMax (whole a) (whole b) (whole m)) e
+      (Z.≤_refl (whole a), whole-≤ b a le, inl refl)
+
+pub smaller : (a b m : ℤ)
+    → (((a <ℤ b) × (m ≡ a)) ⊎ ((b ≤ℤ a) × (m ≡ b)))
+    → IsMin (whole a) (whole b) (whole m)
+smaller a b m (inl (lt, e)) =
+    subst⁻¹ (λ m. IsMin (whole a) (whole b) (whole m)) e
+      (Z.≤_refl (whole a), Z.≤_of_< (whole-< a b lt), inl refl)
+smaller a b m (inr (le, e)) =
+    subst⁻¹ (λ m. IsMin (whole a) (whole b) (whole m)) e
+      (whole-≤ b a le, Z.≤_refl (whole b), inr refl)

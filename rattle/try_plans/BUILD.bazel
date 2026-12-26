@@ -1,0 +1,10 @@
+load("@rattle//bazel:rules.bzl", "rattle_binary")
+
+rattle_binary(
+    name = "try_plans",
+    logic = "//checker:with_physics",
+    deps = [
+        "//checker",
+        "@rattle//library/std",
+    ],
+)

@@ -1,0 +1,106 @@
+-- Placement errors (R1-R3), and the certificate that a build stands in spite of them.
+-- Port of the second part of `Rules.lean` and of `physics/KaplaPhysics/Robust.lean`.
+from Prim.Native.Nat use suc, ℕ
+use Prim.Native.Nat as N
+from kapla.Geometry use
+    Build, HasArea, Plank, Rect, center_x, center_y, footprint, inter, plank_at, top, x1, y1
+from kapla.Rules use InBuild, Stable, Support, ground, is_plank, plank
+from kapla.Sums use All, pick, total, total_below
+from native.Bool use eqb
+from native.List use get_or, length
+from native.Rat use abs, neg, ℚ, 𝟘, 𝟙, ◌*◌, ◌+◌, ◌-◌, ◌≤◌
+from std.List use List, [], ◌∷◌
+from std.Path use ◌≡◌
+
+-- The plank after it lands `dx` off along `x` and `dy` off along `y`. Heights do not change (R2).
+abbrev pub moved : Plank → ℚ → ℚ → Plank
+moved p dx dy = record { pose = p.pose; x = p.x + dx; y = p.y + dy; z = p.z }
+
+-- `shift_from k b dx dy` moves the planks of `b`, which are numbered from `k`.
+abbrev pub shift_from : ℕ → Build → (ℕ → ℚ) → (ℕ → ℚ) → Build
+shift_from k [] dx dy = []
+shift_from k (p ∷ b) dx dy = moved p (dx k) (dy k) ∷ shift_from (suc k) b dx dy
+
+-- R1. The build after every plank `i` lands `dx i` off along `x` and `dy i` off along `y`.
+abbrev pub shift : Build → (ℕ → ℚ) → (ℕ → ℚ) → Build
+shift b dx dy = shift_from 0 b dx dy
+
+-- The errors of the first `n` planks are at most `ε` in size.
+abbrev pub Small : ℚ → ℕ → (ℕ → ℚ) → Type 0
+Small ε n d = (i : ℕ) → i N.< n → (neg ε ≤ d i) × (d i ≤ ε)
+
+-- R3. The build is solid: `ε` is not below zero, and the build is stable for every combination
+-- of placement errors of at most `ε`.
+pub record SolidWithin (ε : ℚ) (b : Build) : Type 0 where
+  pub error_nonneg : 𝟘 ≤ ε
+  pub stands : (dx dy : ℕ → ℚ) → Small ε (length b) dx → Small ε (length b) dy → Stable (shift b dx dy)
+
+-- One load of the certificate: `upper` rests on `lower` and passes it `force` plank weights, at a
+-- point that is `(x, y)` in the planned build and moves by the sum of the planks' errors, each
+-- weighted by its entry of `mix`.
+pub record Load : Type 0 where
+  pub upper : ℕ
+  pub lower : Support
+  pub force : ℚ
+  pub x : ℚ
+  pub y : ℚ
+  pub mix : List ℚ
+
+abbrev pub mix_at : Load → ℕ → ℚ
+mix_at l m = get_or l.mix m 𝟘
+
+-- How fast the load point moves relative to plank `o` when plank `m` moves.
+abbrev pub rel_mix : Load → ℕ → ℕ → ℚ
+rel_mix l o m = mix_at l m - pick (eqb o m) 𝟙
+
+-- The most the load point can move relative to plank `o`, when each of `n` planks moves by at
+-- most 1.
+abbrev pub drift : Load → ℕ → ℕ → ℚ
+drift l n o = total_below n λ m. abs (rel_mix l o m)
+
+-- In the planned build, the load point is at least `ε * drift` from each edge of plank `o`.
+pub record InsideOf (ε : ℚ) (b : Build) (l : Load) (o : ℕ) : Type 0 where
+  pub left : (plank_at b o).x + ε * drift l (length b) o ≤ l.x
+  pub right : l.x + ε * drift l (length b) o ≤ x1 (plank_at b o)
+  pub front : (plank_at b o).y + ε * drift l (length b) o ≤ l.y
+  pub back : l.y + ε * drift l (length b) o ≤ y1 (plank_at b o)
+
+-- A rectangle with `e` cut off each side.
+abbrev pub shrink : Rect → ℚ → Rect
+shrink r e = record { x0 = r.x0 + e; x1 = r.x1 - e; y0 = r.y0 + e; y1 = r.y1 - e }
+
+-- What the load needs of its support: `upper` rests at the right height, and on a plank, the
+-- planned patch still has an area with `ε` cut off each side and the load point stays inside.
+abbrev pub Supported : ℚ → Build → Load → Support → Type 0
+Supported ε b l ground = (plank_at b l.upper).z ≡ 𝟘
+Supported ε b l (plank j) =
+    ((plank_at b l.upper).z ≡ top (plank_at b j))
+    × HasArea (shrink (inter (footprint (plank_at b l.upper)) (footprint (plank_at b j))) ε)
+    × InsideOf ε b l j
+
+-- The load is a valid contact for every error of at most `ε`.
+pub record Valid (ε : ℚ) (b : Build) (l : Load) : Type 0 where
+  pub pushes : 𝟘 ≤ l.force
+  pub upper_in : l.upper N.< length b
+  pub lower_in : InBuild (length b) l.lower
+  pub inside : InsideOf ε b l l.upper
+  pub supported : Supported ε b l l.lower
+
+-- How much the load lifts plank `i`.
+abbrev pub load_on : ℕ → Load → ℚ
+load_on i l = pick (eqb l.upper i) l.force - pick (is_plank l.lower i) l.force
+
+-- The loads balance plank `i` for every error: the net load up is its weight, their turning effect
+-- equals that of its weight at its planned centre, and the load points move with each plank's error
+-- as the centre of plank `i` does.
+pub record BalancedLoads (b : Build) (ls : List Load) (i : ℕ) : Type 0 where
+  pub lift : total ls (λ l. load_on i l) ≡ 𝟙
+  pub turn_x : total ls (λ l. load_on i l * l.x) ≡ center_x (plank_at b i)
+  pub turn_y : total ls (λ l. load_on i l * l.y) ≡ center_y (plank_at b i)
+  pub follows :
+      (m : ℕ) → m N.< length b → total ls (λ l. load_on i l * mix_at l m) ≡ pick (eqb i m) 𝟙
+
+pub record SolidCertificate (ε : ℚ) (b : Build) (ls : List Load) : Type 0 where
+  pub error_nonneg : 𝟘 ≤ ε
+  pub valid : All (Valid ε b) ls
+  pub balanced : (i : ℕ) → i N.< length b → BalancedLoads b ls i

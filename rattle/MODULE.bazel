@@ -1,0 +1,9 @@
+"""KaplaBuilder's checker in Rattle. README.md says how to set up the link that it needs."""
+
+module(name = "kapla")
+
+bazel_dep(name = "rattle")
+local_path_override(
+    module_name = "rattle",
+    path = "toolchain/rattle",
+)
