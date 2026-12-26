@@ -1,0 +1,92 @@
+-- What single steps of the program mean for the physics library's integer build.
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌
+from Rattle.checker.crate.proofs.Whole use whole-add, whole-mul, whole-sub
+from Rattle.checker.specs.Meaning use between, blocks_of, cells, whole
+from Rattle.checker.types use Block
+use Rattle.core.specs.int as int
+from RattleIntegers.Integer use pos, ℤ, ◌*ℤ◌, ◌+ℤ◌, ◌-ℤ◌
+from kapla.Grid use Cells, Grains, IsMin, cells_at, nothing, whole_pick, whole_total
+from kapla.Sums use eqb-other, eqb-same
+from native.Bool use eqb
+use native.Int as Z
+from native.List use get_elem?
+from solver.Ring use atoms, ring
+from std.List use List, [], ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, subst⁻¹, sym, ◌∙◌, ◌≡◌
+
+-- The block that the program reads is the one that the library reads.
+abbrev cells_or : Option Block → Cells
+cells_or none = nothing
+cells_or (some v) = cells v
+
+pub at : (bs : List Block) (i : ℕ) (v : Block)
+    → get_elem? bs i ≡ some v
+    → cells_at (blocks_of bs) i ≡ cells v
+at bs i v e = go bs i ∙ ap cells_or e
+  where
+    go : (bs : List Block) (i : ℕ) → cells_at (blocks_of bs) i ≡ cells_or (get_elem? bs i)
+    go [] i = refl
+    go (b ∷ bs) zero = refl
+    go (b ∷ bs) (suc i) = go bs i
+
+pub far : (s r : ℤ) (k n m : ℕ)
+    → whole r ≡ whole s Z.+ Z.of_nat (k * n)
+    → n ≡ m
+    → whole r ≡ whole s Z.+ Z.of_nat (k * m)
+far s r k n m e h = e ∙ ap (λ n. whole s Z.+ Z.of_nat (k * n)) h
+
+pub between-ends : {a0 a1 a1' b0 b1 b1' x : Z.ℤ}
+    → a1 ≡ a1'
+    → b1 ≡ b1'
+    → between a0 a1 b0 b1 x
+    → between a0 a1' b0 b1' x
+between-ends {a0} {a1} {a1'} {b0} {b1} {b1'} {x} e f h =
+    subst (λ t. between a0 a1' b0 t x) f (subst (λ t. between a0 t b0 b1 x) e h)
+
+-- A force counts if the plank is the one asked about.
+pub picked : (m i force : ℕ) (r : ℤ)
+    → (((m ≡ i) × (r ≡ pos force)) ⊎ ((¬ (m ≡ i)) × (r ≡ pos 0)))
+    → whole r ≡ whole_pick (eqb m i) (Z.of_nat force)
+picked m i force r (inl (e, h)) =
+    ap whole h
+    ∙ ap (λ t. whole_pick t (Z.of_nat force)) (sym (eqb-same i) ∙ ap (λ a. eqb a i) (sym e))
+picked m i force r (inr (e, h)) =
+    ap whole h ∙ ap (λ t. whole_pick t (Z.of_nat force)) (sym (eqb-other m i e))
+
+-- If checked arithmetic gives a number, it is the right one.
+pub gives : {Holds : Type 0} (r : Option ℤ) (value a : ℤ)
+    → int.SomeIf r Holds value
+    → r ≡ some a
+    → a ≡ value
+gives {Holds} r value a h e = (subst (λ o. int.SomeIf o Holds value) e h).1
+
+pub turned : (sum force x middle turn after arm : ℤ)
+    → arm ≡ x +ℤ x -ℤ middle
+    → turn ≡ force *ℤ arm
+    → after ≡ sum +ℤ turn
+    → whole after ≡ whole sum Z.+ whole force Z.* (whole x Z.+ whole x Z.- whole middle)
+turned sum force x middle turn after arm e f g =
+    ap whole g
+    ∙ whole-add sum turn
+    ∙ ap (λ a. whole sum Z.+ a)
+        (ap whole f ∙ whole-mul force arm
+         ∙ ap (λ a. whole force Z.* a)
+             (ap whole e ∙ whole-sub (x +ℤ x) middle
+              ∙ ap (λ a. a Z.- whole middle) (whole-add x x)))
+
+-- One more push moves its term from what is left to what is summed.
+pub summed : (f : Grains → Z.ℤ) (g : Grains) (left : List Grains) (sum after every : Z.ℤ)
+    → sum Z.+ whole_total (g ∷ left) f ≡ every
+    → after ≡ sum Z.+ f g
+    → after Z.+ whole_total left f ≡ every
+summed f g left sum after every h e =
+    ap (λ a. a Z.+ whole_total left f) e ∙ Z.add_assoc sum (f g) (whole_total left f) ∙ h
+
+pub all_summed : (f : Grains → Z.ℤ) (left : List Grains) (sum every : Z.ℤ)
+    → left ≡ []
+    → sum Z.+ whole_total left f ≡ every
+    → every ≡ sum
+all_summed f left sum every e h =
+    sym h ∙ ap (λ l. sum Z.+ whole_total l f) e ∙ Z.add-zero sum

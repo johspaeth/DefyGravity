@@ -1,0 +1,36 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.checker.crate.given use is_balanced-given, stands-given
+from Rattle.checker.specs.Meaning use blocks_of, cells, grains, plan_of, whole
+from kapla.Grid use GoodBalance, GoodPush, Grains, cells_at, grains_on, middle_x, middle_y, whole_total
+from kapla.Sums use All
+use native.Int as Z
+from native.List use length
+from std.Path use ◌≡◌
+
+-- What is summed so far and what the pushes left will add make the whole sum.
+abbrev pub is_balanced {𝓁} : is_balanced-given {𝓁, _}
+is_balanced = record {
+  loop-p = λ now.
+    let force : Grains → Z.ℤ = grains_on now.i in
+    let turn_x : Grains → Z.ℤ = λ p. force p Z.* (p.x Z.+ p.x Z.- whole now.middle_x) in
+    let turn_y : Grains → Z.ℤ = λ p. force p Z.* (p.y Z.+ p.y Z.- whole now.middle_y) in
+    let left = plan_of now.p-iterator in
+    let every = plan_of now.pushes.now in
+    (whole now.lift Z.+ whole_total left force ≡ whole_total every force)
+    × (whole now.turn_x Z.+ whole_total left turn_x ≡ whole_total every turn_x)
+    × (whole now.turn_y Z.+ whole_total left turn_y ≡ whole_total every turn_y);
+}
+
+abbrev pub stands {𝓁} : stands-given {𝓁, _}
+stands = record {
+  loop-p = λ now.
+    All (GoodPush now.k (blocks_of now.blocks.now)) (plan_of now.p-iterator)
+    → All (GoodPush now.k (blocks_of now.blocks.now)) (plan_of now.pushes.now);
+  loop-i = λ now. (j : ℕ)
+      → j < now.i
+      → GoodBalance now.k now.w (blocks_of now.blocks.now) (plan_of now.pushes.now) j;
+  loop-i-measure = λ now. length now.blocks - now.i;
+}

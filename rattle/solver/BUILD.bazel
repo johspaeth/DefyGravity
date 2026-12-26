@@ -1,0 +1,8 @@
+# AnTT's own `solver` library, which Rattle does not mount by itself. src and the project file are links.
+load("@rattle//bazel:antt.bzl", "antt_library")
+
+antt_library(
+    name = "solver",
+    folder = "antt/lib/solver",
+    jobs = 4,
+)

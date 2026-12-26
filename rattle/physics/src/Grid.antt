@@ -1,0 +1,480 @@
+-- Builds whose numbers are integers, which is what a program can check without rounding.
+-- Coordinates count cells, with `k` cells to one plank thickness. Forces count grains, with `w`
+-- grains to the weight of one plank. `build_of` and `push_of` say what such numbers mean as exact
+-- fractions, and `grid_sound` that integer checks are enough for `Stable`.
+from Prim.Native.Nat use ℕ
+use Prim.Native.Nat as N
+from kapla.Geometry use
+    Build, Plank, Pose, Rect, center_x, center_y, dummy, edge_x, edge_y, flat_x, flat_y, footprint, inter,
+    plank_at, size, stand_facing_x, stand_facing_y, top, x1, y1
+from kapla.Rational use L, max-≤, ≤-min, ℚ_setting
+from kapla.Rules use
+    Allowed, Balanced, InBuild, Push, RestsOver, Stable, Support, ground, is_plank, plank, up_on
+from kapla.Sums use All, all, all-map, pick, total, total-congr, total-mul
+from native.Bool use eqb
+use native.Int as Z
+from native.Int use of_nat, ℤ
+from native.List use get_or, get_or-map_of_lt, length, length-map
+use native.Rat as Q
+from native.Rat use inv, max, min, nat, of_int, ℚ, 𝟘, 𝟙, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
+from solver.Linarith use found, linarith, over, ◌&◌
+from solver.Ring use atoms, ring
+from std.Bool use Bool, false, true
+from std.List use List, [], map, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, refl, subst, subst⁻¹, sym, ◌∙◌, ◌≡◌
+
+-- The sizes of a plank, as whole numbers of thicknesses.
+abbrev pub wide : Pose → ℕ
+wide flat_x = 15
+wide flat_y = 3
+wide edge_x = 15
+wide edge_y = 1
+wide stand_facing_y = 3
+wide stand_facing_x = 1
+
+abbrev pub deep : Pose → ℕ
+deep flat_x = 3
+deep flat_y = 15
+deep edge_x = 1
+deep edge_y = 15
+deep stand_facing_y = 1
+deep stand_facing_x = 3
+
+abbrev pub tall : Pose → ℕ
+tall flat_x = 1
+tall flat_y = 1
+tall edge_x = 3
+tall edge_y = 3
+tall stand_facing_y = 15
+tall stand_facing_x = 15
+
+pub record Cells : Type 0 where
+  pub pose : Pose
+  pub x : ℤ
+  pub y : ℤ
+  pub z : ℤ
+
+pub record Grains : Type 0 where
+  pub upper : ℕ
+  pub lower : Support
+  pub x : ℤ
+  pub y : ℤ
+  pub force : ℕ
+
+-- `n` cells, as an exact number of thicknesses
+abbrev pub in_units : ℕ → ℤ → ℚ
+in_units k n = of_int n * inv (nat k)
+
+abbrev pub plank_of : ℕ → Cells → Plank
+plank_of k c = record { pose = c.pose; x = in_units k c.x; y = in_units k c.y; z = in_units k c.z }
+
+abbrev pub build_of : ℕ → List Cells → Build
+build_of k b = map (plank_of k) b
+
+abbrev pub push_of : ℕ → ℕ → Grains → Push
+push_of k w p = record {
+  upper = p.upper;
+  lower = p.lower;
+  x = in_units k p.x;
+  y = in_units k p.y;
+  force = in_units w (of_nat p.force);
+}
+
+abbrev pub nothing : Cells
+nothing = record { pose = flat_x; x = Z.𝟘; y = Z.𝟘; z = Z.𝟘 }
+
+abbrev pub cells_at : List Cells → ℕ → Cells
+cells_at b i = get_or b i nothing
+
+-- The far ends of a plank, in cells.
+abbrev pub far_x : ℕ → Cells → ℤ
+far_x k c = c.x Z.+ of_nat (k N.* wide c.pose)
+
+abbrev pub far_y : ℕ → Cells → ℤ
+far_y k c = c.y Z.+ of_nat (k N.* deep c.pose)
+
+abbrev pub far_z : ℕ → Cells → ℤ
+far_z k c = c.z Z.+ of_nat (k N.* tall c.pose)
+
+-- `m` is the larger, or the smaller, of `a` and `b`.
+abbrev pub IsMax : ℤ → ℤ → ℤ → Type 0
+IsMax a b m = (a Z.≤ m) × (b Z.≤ m) × ((m ≡ a) ⊎ (m ≡ b))
+
+abbrev pub IsMin : ℤ → ℤ → ℤ → Type 0
+IsMin a b m = (m Z.≤ a) × (m Z.≤ b) × ((m ≡ a) ⊎ (m ≡ b))
+
+-- The push stands at a corner of the patch where `u` rests on its support.
+abbrev pub Rests : ℕ → List Cells → Cells → Support → ℤ → ℤ → Type 0
+Rests k b u ground x y =
+    (u.z ≡ Z.𝟘) × ((x ≡ u.x) ⊎ (x ≡ far_x k u)) × ((y ≡ u.y) ⊎ (y ≡ far_y k u))
+Rests k b u (plank j) x y =
+    let v = cells_at b j in
+    (u.z ≡ far_z k v)
+    × ((lo hi : ℤ) × IsMax u.x v.x lo × IsMin (far_x k u) (far_x k v) hi × (lo Z.< hi)
+       × ((x ≡ lo) ⊎ (x ≡ hi)))
+    × ((lo hi : ℤ) × IsMax u.y v.y lo × IsMin (far_y k u) (far_y k v) hi × (lo Z.< hi)
+       × ((y ≡ lo) ⊎ (y ≡ hi)))
+
+pub record GoodPush (k : ℕ) (b : List Cells) (p : Grains) : Type 0 where
+  pub upper_in : p.upper N.< length b
+  pub lower_in : InBuild (length b) p.lower
+  pub rests : Rests k b (cells_at b p.upper) p.lower p.x p.y
+
+abbrev pub whole_pick : Bool → ℤ → ℤ
+whole_pick true n = n
+whole_pick false n = Z.𝟘
+
+-- How many grains the push lifts plank `i` by.
+abbrev pub grains_on : ℕ → Grains → ℤ
+grains_on i p =
+    whole_pick (eqb p.upper i) (of_nat p.force) Z.- whole_pick (is_plank p.lower i) (of_nat p.force)
+
+abbrev pub whole_total {ℓ} : {A : Type ℓ} → List A → (A → ℤ) → ℤ
+whole_total [] f = Z.𝟘
+whole_total (x ∷ xs) f = f x Z.+ whole_total xs f
+
+-- Twice the coordinates of a plank's centre, in cells.
+abbrev pub middle_x : ℕ → Cells → ℤ
+middle_x k c = c.x Z.+ far_x k c
+
+abbrev pub middle_y : ℕ → Cells → ℤ
+middle_y k c = c.y Z.+ far_y k c
+
+pub record GoodBalance (k w : ℕ) (b : List Cells) (ps : List Grains) (i : ℕ) : Type 0 where
+  pub lift : whole_total ps (λ p. grains_on i p) ≡ of_nat w
+  pub turn_x :
+      whole_total ps (λ p. grains_on i p Z.* (p.x Z.+ p.x Z.- middle_x k (cells_at b i))) ≡ Z.𝟘
+  pub turn_y :
+      whole_total ps (λ p. grains_on i p Z.* (p.y Z.+ p.y Z.- middle_y k (cells_at b i))) ≡ Z.𝟘
+
+-- ## From cells to fractions
+
+mod _ (k : ℕ) (k_pos : 0 N.< k) where
+  c : ℚ
+  c = inv (nat k)
+
+  nat-pos : 𝟘 < nat k
+  nat-pos h = omega (Q.nat_reflects k 0 h, k_pos)
+
+  one : nat k * c ≡ 𝟙
+  unfolding c
+  one = Q.mul-inv_of_pos (nat k) nat-pos
+
+  c-pos : 𝟘 < c
+  unfolding c
+  c-pos = Q.inv-pos (nat k) nat-pos
+
+  -- `n + k * d` cells are `n` cells and `d` thicknesses.
+  far : (n : ℤ) (d : ℕ) → in_units k (n Z.+ of_nat (k N.* d)) ≡ in_units k n + nat d
+  unfolding c
+  far n d =
+      ap (λ a. a * inv (nat k))
+        (Q.of_int-add n (of_nat (k N.* d))
+         ∙ ap (λ a. of_int n + a) (Q.of_int-of_nat (k N.* d) ∙ Q.nat-mul k d))
+      ∙ regroup (of_int n) (nat k) (nat d) (inv (nat k))
+      ∙ ap (λ a. of_int n * inv (nat k) + a * nat d) one
+      ∙ ap (λ a. of_int n * inv (nat k) + a) (unit (nat d))
+    where
+      regroup : (n k d c : ℚ) → (n + k * d) * c ≡ n * c + k * c * d
+      regroup n k d c = ring (reify atoms) tt
+      unit : (d : ℚ) → 𝟙 * d ≡ d
+      unit d = ring (reify atoms) tt
+
+  zero_cells : in_units k Z.𝟘 ≡ 𝟘
+  zero_cells = ap (λ a. a * inv (nat k)) (Q.of_int-of_nat 0) ∙ Q.zero-mul (inv (nat k))
+
+  scale_le : (m n : ℤ) → m Z.≤ n → in_units k m ≤ in_units k n
+  unfolding c
+  scale_le m n h =
+      let a = (Q.of_int-≤).1 h in
+      let diff : 𝟘 ≤ of_int n - of_int m = linarith (over L & a) (reify atoms) found tt in
+      let p = Q.mul_nonneg (of_int n - of_int m) c diff (Q.total c 𝟘 c-pos) in
+      spread_out (of_int n) (of_int m) (inv (nat k)) p
+    where
+      spread_out : (n m c : ℚ) → 𝟘 ≤ (n - m) * c → m * c ≤ n * c
+      spread_out n m c h = linarith (over L & h) (reify atoms) found tt
+
+  scale_lt : (m n : ℤ) → m Z.< n → in_units k m < in_units k n
+  unfolding c
+  scale_lt m n h =
+      let a = (Q.of_int-<).1 h in
+      let diff : 𝟘 < of_int n - of_int m = linarith (over L & a) (reify atoms) found tt in
+      let p = Q.mul-pos (of_int n - of_int m) c diff c-pos in
+      spread_out (of_int n) (of_int m) (inv (nat k)) p
+    where
+      spread_out : (n m c : ℚ) → 𝟘 < (n - m) * c → m * c < n * c
+      spread_out n m c h = linarith (over L & h) (reify atoms) found tt
+
+  scale_max : (a b m : ℤ) → IsMax a b m → in_units k m ≡ max (in_units k a) (in_units k b)
+  scale_max a b m (h, g, e) =
+      let A = in_units k a in
+      let B = in_units k b in
+      let up = (max-≤ A B (max A B)).0 (Q.≤_refl (max A B)) in
+      let below : in_units k m ≤ max A B =
+        elim e [
+          inl t ↦ subst⁻¹ (λ n. in_units k n ≤ max A B) t up.0
+          | inr t ↦ subst⁻¹ (λ n. in_units k n ≤ max A B) t up.1
+        ] in
+      Q.≤_antisymm (in_units k m) (max A B) below
+        ((max-≤ A B (in_units k m)).1 (scale_le a m h, scale_le b m g))
+
+  scale_min : (a b m : ℤ) → IsMin a b m → in_units k m ≡ min (in_units k a) (in_units k b)
+  scale_min a b m (h, g, e) =
+      let A = in_units k a in
+      let B = in_units k b in
+      let down = (≤-min A B (min A B)).0 (Q.≤_refl (min A B)) in
+      let above : min A B ≤ in_units k m =
+        elim e [
+          inl t ↦ subst⁻¹ (λ n. min A B ≤ in_units k n) t down.0
+          | inr t ↦ subst⁻¹ (λ n. min A B ≤ in_units k n) t down.1
+        ] in
+      Q.≤_antisymm (in_units k m) (min A B)
+        ((≤-min A B (in_units k m)).1 (scale_le m a h, scale_le m b g)) above
+
+  sizes : (p : Pose)
+      → (nat (wide p) ≡ (size p).dx) × (nat (deep p) ≡ (size p).dy) × (nat (tall p) ≡ (size p).dz)
+  sizes flat_x = (refl, refl, refl)
+  sizes flat_y = (refl, refl, refl)
+  sizes edge_x = (refl, refl, refl)
+  sizes edge_y = (refl, refl, refl)
+  sizes stand_facing_y = (refl, refl, refl)
+  sizes stand_facing_x = (refl, refl, refl)
+
+  scale-far_x : (u : Cells) → in_units k (far_x k u) ≡ x1 (plank_of k u)
+  scale-far_x u = far u.x (wide u.pose) ∙ ap (λ a. in_units k u.x + a) (sizes u.pose).0
+
+  scale-far_y : (u : Cells) → in_units k (far_y k u) ≡ y1 (plank_of k u)
+  scale-far_y u = far u.y (deep u.pose) ∙ ap (λ a. in_units k u.y + a) (sizes u.pose).1
+
+  scale-far_z : (u : Cells) → in_units k (far_z k u) ≡ top (plank_of k u)
+  scale-far_z u = far u.z (tall u.pose) ∙ ap (λ a. in_units k u.z + a) (sizes u.pose).2
+
+  -- One of two cell numbers is, in units, one of the two matching fractions.
+  either : (x a b : ℤ) {A B : ℚ}
+      → in_units k a ≡ A
+      → in_units k b ≡ B
+      → (x ≡ a) ⊎ (x ≡ b)
+      → (in_units k x ≡ A) ⊎ (in_units k x ≡ B)
+  either x a b e f (inl t) = inl (ap (in_units k) t ∙ e)
+  either x a b e f (inr t) = inr (ap (in_units k) t ∙ f)
+
+  plank_at-build : (b : List Cells) (i : ℕ)
+      → i N.< length b
+      → plank_at (build_of k b) i ≡ plank_of k (cells_at b i)
+  plank_at-build b i h = get_or-map_of_lt b nothing dummy i (plank_of k) h
+
+  length-build : (b : List Cells) → length (build_of k b) ≡ length b
+  length-build b = length-map b (plank_of k)
+
+  -- What an allowed push needs, apart from its size and the names of its planks.
+  record Corner (B : Build) (i : ℕ) (s : Support) (x y : ℚ) : Type 0 where
+    patch : Rect
+    rests : RestsOver B i s patch
+    at_corner : ((x ≡ patch.x0) ⊎ (x ≡ patch.x1)) × ((y ≡ patch.y0) ⊎ (y ≡ patch.y1))
+
+  corner : (b : List Cells) (i : ℕ) (s : Support) (x y : ℤ)
+      → i N.< length b
+      → InBuild (length b) s
+      → Rests k b (cells_at b i) s x y
+      → Corner (build_of k b) i s (in_units k x) (in_units k y)
+  corner b i ground x y hi hs h =
+      let u = cells_at b i in
+      let e = plank_at-build b i hi in
+      record {
+        patch = footprint (plank_of k u);
+        rests =
+          (ap (λ (a : Plank). a.z) e ∙ ap (in_units k) h.0 ∙ zero_cells, ap footprint (sym e));
+        at_corner =
+          (either x u.x (far_x k u) refl (scale-far_x u) h.1,
+           either y u.y (far_y k u) refl (scale-far_y u) h.2);
+      }
+  corner b i (plank j) x y hi hj (level, (lo, hi_x, lo_max, hi_min, wide_x, cx), (lo', hi', lo_max', hi_min', wide_y, cy)) =
+      let u = cells_at b i in
+      let v = cells_at b j in
+      let P = plank_of k u in
+      let O = plank_of k v in
+      let e = plank_at-build b i hi in
+      let f = plank_at-build b j hj in
+      let ax : in_units k lo ≡ max P.x O.x = scale_max u.x v.x lo lo_max in
+      let bx : in_units k hi_x ≡ min (x1 P) (x1 O) =
+        scale_min (far_x k u) (far_x k v) hi_x hi_min
+        ∙ ap (λ a. min a (in_units k (far_x k v))) (scale-far_x u)
+        ∙ ap (λ a. min (x1 P) a) (scale-far_x v) in
+      let ay : in_units k lo' ≡ max P.y O.y = scale_max u.y v.y lo' lo_max' in
+      let by : in_units k hi' ≡ min (y1 P) (y1 O) =
+        scale_min (far_y k u) (far_y k v) hi' hi_min'
+        ∙ ap (λ a. min a (in_units k (far_y k v))) (scale-far_y u)
+        ∙ ap (λ a. min (y1 P) a) (scale-far_y v) in
+      let area_x : max P.x O.x < min (x1 P) (x1 O) =
+        subst (λ a. a < min (x1 P) (x1 O)) ax
+          (subst (λ a. in_units k lo < a) bx (scale_lt lo hi_x wide_x)) in
+      let area_y : max P.y O.y < min (y1 P) (y1 O) =
+        subst (λ a. a < min (y1 P) (y1 O)) ay
+          (subst (λ a. in_units k lo' < a) by (scale_lt lo' hi' wide_y)) in
+      record {
+        patch = inter (footprint P) (footprint O);
+        rests =
+          (ap (λ (a : Plank). a.z) e ∙ ap (in_units k) level ∙ scale-far_z v ∙ ap top (sym f),
+           ap (λ a. inter (footprint a) (footprint O)) (sym e)
+           ∙ ap (λ a. inter (footprint (plank_at (build_of k b) i)) (footprint a)) (sym f),
+           (area_x, area_y));
+        at_corner = (either x lo hi_x ax bx cx, either y lo' hi' ay by cy);
+      }
+
+of_int-total : {A : Type 0} (xs : List A) (f : A → ℤ)
+    → of_int (whole_total xs f) ≡ total xs (λ x. of_int (f x))
+of_int-total [] f = Q.of_int-of_nat 0
+of_int-total (x ∷ xs) f =
+    Q.of_int-add (f x) (whole_total xs f) ∙ ap (λ a. of_int (f x) + a) (of_int-total xs f)
+
+total-map : {A B : Type 0} (g : A → B) (xs : List A) (f : B → ℚ)
+    → total (map g xs) f ≡ total xs (λ x. f (g x))
+total-map g [] f = refl
+total-map g (x ∷ xs) f = ap (λ a. f (g x) + a) (total-map g xs f)
+
+All-map : {A B : Type 0} {P : B → Type 0} (g : A → B) (xs : List A)
+    → All (λ x. P (g x)) xs
+    → All P (map g xs)
+All-map g [] h = tt
+All-map g (x ∷ xs) h = (h.0, All-map g xs h.1)
+
+mod _ (k w : ℕ) (k_pos : 0 N.< k) (w_pos : 0 N.< w) (b : List Cells) where
+  pick-units : (t : Bool) (n : ℤ) → in_units w (whole_pick t n) ≡ pick t (in_units w n)
+  pick-units true n = refl
+  pick-units false n = zero_cells w w_pos
+
+  grains : (i : ℕ) (p : Grains) → up_on i (push_of k w p) ≡ of_int (grains_on i p) * inv (nat w)
+  grains i p =
+      let f = of_nat p.force in
+      let s = eqb p.upper i in
+      let t = is_plank p.lower i in
+      sym
+        (ap (λ a. a * inv (nat w)) (Q.of_int-sub (whole_pick s f) (whole_pick t f))
+         ∙ distrib (of_int (whole_pick s f)) (of_int (whole_pick t f)) (inv (nat w))
+         ∙ ap (λ a. a - in_units w (whole_pick t f)) (pick-units s f)
+         ∙ ap (λ a. pick s (in_units w f) - a) (pick-units t f))
+    where
+      distrib : (a b c : ℚ) → (a - b) * c ≡ a * c - b * c
+      distrib a b c = ring (reify atoms) tt
+
+  -- Half of the doubled centre is the centre.
+  centre_x : (i : ℕ)
+      → i N.< length b
+      → center_x (plank_at (build_of k b) i)
+        ≡ of_int (middle_x k (cells_at b i)) * inv (nat k) * inv (nat 2)
+  centre_x i h =
+      let u = cells_at b i in
+      ap center_x (plank_at-build k k_pos b i h)
+      ∙ half (in_units k u.x) (size u.pose).dx
+      ∙ ap (λ a. (in_units k u.x + a) * inv (nat 2)) (sym (scale-far_x k k_pos u))
+      ∙ ap (λ a. a * inv (nat 2)) (join (of_int u.x) (of_int (far_x k u)) (inv (nat k)))
+      ∙ ap (λ a. a * inv (nat k) * inv (nat 2)) (sym (Q.of_int-add u.x (far_x k u)))
+    where
+      half : (x d : ℚ) → x + d / nat 2 ≡ (x + (x + d)) * inv (nat 2)
+      half x d = ring (reify atoms) tt
+      join : (a b c : ℚ) → a * c + b * c ≡ (a + b) * c
+      join a b c = ring (reify atoms) tt
+
+  centre_y : (i : ℕ)
+      → i N.< length b
+      → center_y (plank_at (build_of k b) i)
+        ≡ of_int (middle_y k (cells_at b i)) * inv (nat k) * inv (nat 2)
+  centre_y i h =
+      let u = cells_at b i in
+      ap center_y (plank_at-build k k_pos b i h)
+      ∙ half (in_units k u.y) (size u.pose).dy
+      ∙ ap (λ a. (in_units k u.y + a) * inv (nat 2)) (sym (scale-far_y k k_pos u))
+      ∙ ap (λ a. a * inv (nat 2)) (join (of_int u.y) (of_int (far_y k u)) (inv (nat k)))
+      ∙ ap (λ a. a * inv (nat k) * inv (nat 2)) (sym (Q.of_int-add u.y (far_y k u)))
+    where
+      half : (x d : ℚ) → x + d / nat 2 ≡ (x + (x + d)) * inv (nat 2)
+      half x d = ring (reify atoms) tt
+      join : (a b c : ℚ) → a * c + b * c ≡ (a + b) * c
+      join a b c = ring (reify atoms) tt
+
+  -- The turning effect in fractions is the one in grains and half cells, times a constant.
+  turn : (ps : List Grains) (i : ℕ) (at : Grains → ℤ) (m : ℤ) (center : ℚ)
+      → center ≡ of_int m * inv (nat k) * inv (nat 2)
+      → whole_total ps (λ p. grains_on i p Z.* (at p Z.+ at p Z.- m)) ≡ Z.𝟘
+      → total ps (λ p. up_on i (push_of k w p) * (in_units k (at p) - center)) ≡ 𝟘
+  turn ps i at m center e h =
+      let c = inv (nat k) in
+      let v = inv (nat w) in
+      let whole : Grains → ℤ = λ p. grains_on i p Z.* (at p Z.+ at p Z.- m) in
+      let term : (p : Grains)
+          → up_on i (push_of k w p) * (in_units k (at p) - center)
+            ≡ v * c * inv (nat 2) * of_int (whole p) = λ p.
+        ap (λ a. a * (in_units k (at p) - center)) (grains i p)
+        ∙ ap (λ a. of_int (grains_on i p) * v * (in_units k (at p) - a)) e
+        ∙ regroup (of_int (grains_on i p)) v (of_int (at p)) c (of_int m)
+        ∙ ap (λ a. v * c * inv (nat 2) * (of_int (grains_on i p) * (a - of_int m)))
+            (sym (Q.of_int-add (at p) (at p)))
+        ∙ ap (λ a. v * c * inv (nat 2) * (of_int (grains_on i p) * a))
+            (sym (Q.of_int-sub (at p Z.+ at p) m))
+        ∙ ap (λ a. v * c * inv (nat 2) * a)
+            (sym (Q.of_int-mul (grains_on i p) (at p Z.+ at p Z.- m))) in
+      total-congr ps (λ p. up_on i (push_of k w p) * (in_units k (at p) - center))
+        (λ p. v * c * inv (nat 2) * of_int (whole p)) (all term ps)
+      ∙ total-mul ps (v * c * inv (nat 2)) (λ p. of_int (whole p))
+      ∙ ap (λ a. v * c * inv (nat 2) * a)
+          (sym (of_int-total ps whole) ∙ ap of_int h ∙ Q.of_int-of_nat 0)
+      ∙ Q.mul-zero (v * c * inv (nat 2))
+    where
+      regroup : (g v x c m : ℚ)
+          → g * v * (x * c - m * c * inv (nat 2)) ≡ v * c * inv (nat 2) * (g * (x + x - m))
+      regroup g v x c m = ring (reify atoms) tt
+
+  balance : (ps : List Grains) (i : ℕ)
+      → i N.< length b
+      → GoodBalance k w b ps i
+      → Balanced (build_of k b) (map (push_of k w) ps) i
+  balance ps i hi h = record {
+    lift =
+      total-map (push_of k w) ps (λ q. up_on i q)
+      ∙ total-congr ps (λ p. up_on i (push_of k w p)) (λ p. inv (nat w) * of_int (grains_on i p))
+          (all (λ p. grains i p ∙ Q.mul_comm (of_int (grains_on i p)) (inv (nat w))) ps)
+      ∙ total-mul ps (inv (nat w)) (λ p. of_int (grains_on i p))
+      ∙ ap (λ a. inv (nat w) * a)
+          (sym (of_int-total ps (λ p. grains_on i p)) ∙ ap of_int h.lift ∙ Q.of_int-of_nat w)
+      ∙ Q.mul_comm (inv (nat w)) (nat w)
+      ∙ Q.mul-inv_of_pos (nat w) (nat-pos w w_pos);
+    turn_x =
+      total-map (push_of k w) ps (λ q. up_on i q * (q.x - center_x (plank_at (build_of k b) i)))
+      ∙ turn ps i (λ p. p.x) (middle_x k (cells_at b i)) (center_x (plank_at (build_of k b) i))
+          (centre_x i hi) h.turn_x;
+    turn_y =
+      total-map (push_of k w) ps (λ q. up_on i q * (q.y - center_y (plank_at (build_of k b) i)))
+      ∙ turn ps i (λ p. p.y) (middle_y k (cells_at b i)) (center_y (plank_at (build_of k b) i))
+          (centre_y i hi) h.turn_y;
+  }
+
+  good_push : (p : Grains) → GoodPush k b p → Allowed (build_of k b) (push_of k w p)
+  good_push p h =
+      let len = sym (length-build k k_pos b) in
+      let c = corner k k_pos b p.upper p.lower p.x p.y h.upper_in h.lower_in h.rests in
+      let zero_le : 𝟘 ≤ nat p.force = Q.nat_mono 0 p.force omega in
+      record {
+        pushes =
+          Q.mul_nonneg (of_int (of_nat p.force)) (inv (nat w))
+            (subst⁻¹ (λ a. 𝟘 ≤ a) (Q.of_int-of_nat p.force) zero_le)
+            (Q.total (inv (nat w)) 𝟘 (Q.inv-pos (nat w) (nat-pos w w_pos)));
+        upper_in = subst (λ n. p.upper N.< n) len h.upper_in;
+        lower_in = subst (λ n. InBuild n p.lower) len h.lower_in;
+        patch = c.patch;
+        rests = c.rests;
+        at_corner = c.at_corner;
+      }
+
+  -- Integer checks are enough: if every push is good and they balance every plank, the build that
+  -- the numbers describe is stable (S2).
+  pub grid_sound : (ps : List Grains)
+      → All (GoodPush k b) ps
+      → ((i : ℕ) → i N.< length b → GoodBalance k w b ps i)
+      → Stable (build_of k b)
+  grid_sound ps good bal = record {
+    pushes = map (push_of k w) ps;
+    allowed = All-map (push_of k w) ps (all-map good_push ps good);
+    balanced = λ i h.
+      let h' = subst (λ n. i N.< n) (length-build k k_pos b) h in balance ps i h' (bal i h');
+  }

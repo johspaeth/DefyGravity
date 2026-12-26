@@ -1,0 +1,259 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+pub from Rattle.core.specs.Lemmas.Auto use auto as default_tactic
+pub mod Whole
+pub mod Ends
+pub mod Steps
+
+from Prim.Native.Nat use ℕ, ◌<◌, ◌+◌, ◌≤◌
+from Rattle.checker.crate.needs use
+    add_turn-returns-goal, at_shared_end-returns-goal, end-returns-goal, is_balanced-loop-p-init-goal,
+    is_balanced-loop-p-preserved-goal, is_balanced-returns-goal, is_good-returns-goal,
+    lifted-returns-goal, rests-returns-goal, stands-loop-i-preserved-goal, stands-loop-p-init-goal,
+    stands-loop-p-preserved-goal, stands-returns-goal
+from Rattle.checker.crate.proofs.Ends use larger, smaller
+from Rattle.checker.crate.proofs.Steps use
+    all_summed, at, between-ends, far, gives, picked, summed, turned
+from Rattle.checker.crate.proofs.Whole use whole-<, whole-add, whole-sub
+from Rattle.checker.specs.Meaning use between, blocks_of, cells, grains, plan_of, support, whole
+from RattleIntegers.Integer use pos
+from kapla.Grid use
+    GoodBalance, GoodPush, Grains, Rests, cells_at, far_x, far_y, far_z, grains_on, grid_sound, middle_x,
+    middle_y, whole_pick, whole_total
+from kapla.Rules use InBuild, is_plank
+from kapla.Sums use All
+from native.Bool use eqb
+use native.Int as Z
+from native.List use length, length-map
+from std.Bool use false, true
+from std.List use List, [], ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, refl, subst, subst⁻¹, sym, ◌∙◌, ◌≡◌
+
+pub end-returns {𝓁} : end-returns-goal {𝓁}
+end-returns known =
+    whole-add known.args.start known.length.result
+    ∙ ap (λ a. whole known.args.start Z.+ whole a) known.length.is
+
+pub at_shared_end-returns {𝓁} : at_shared_end-returns-goal {𝓁}
+at_shared_end-returns known hit = elim known.after-if-low-high.branch [
+  | inl way ↦
+    (whole known.if-a0-b0.low, whole known.if-a1-b1.high,
+     larger _ _ _ (elim known.if-a0-b0.branch [
+       | inl v ↦ inl (v.if-a0-b0.is, v.low-is)
+       | inr v ↦ inr (v.if-a0-b0.is, v.low-is)
+     ]),
+     smaller _ _ _ (elim known.if-a1-b1.branch [
+       | inl v ↦ inl (v.if-a1-b1.is, v.high-is)
+       | inr v ↦ inr (v.if-a1-b1.is, v.high-is)
+     ]),
+     whole-< _ _ way.if-low-high.is,
+     elim way.after-if-x-low.branch [
+       | inl v ↦ inl (ap whole v.if-x-low.is)
+       | inr v ↦ inr (ap whole v.if-x-high.is)
+     ])
+  | inr way ↦ absurd (grind_qf only (hit, way.value-is))
+]
+
+pub rests-returns {𝓁} : rests-returns-goal {𝓁}
+rests-returns known hit =
+    let k = known.args.k in
+    let u = known.args.u in
+    let bs = known.args.blocks.now in
+    let px = whole known.args.x in
+    let py = whole known.args.y in
+    let ux : whole known.end-far_x.result ≡ far_x k (cells u) =
+      far _ _ k _ _ known.end-far_x.ensures.value known.width.ensures.value in
+    let uy : whole known.end-far_y.result ≡ far_y k (cells u) =
+      far _ _ k _ _ known.end-far_y.ensures.value known.depth.ensures.value in
+    elim known.match-under.branch [
+      | inl arm ↦ elim arm.after-if-z-eq0.branch [
+          | inl way ↦
+            subst⁻¹ (λ s. Rests k (blocks_of bs) (cells u) (support s) px py) arm.in-Ground.is
+              (ap whole way.if-z-eq0.is,
+               elim way.after-if-x-x.branch [
+                 | inl v ↦ inl (ap whole v.if-x-x.is)
+                 | inr v ↦ inr (ap whole v.if-x-far_x.is ∙ ux)
+               ],
+               elim way.after-if-y-y.branch [
+                 | inl v ↦ inl (ap whole v.if-y-y.is)
+                 | inr v ↦ inr (ap whole v.if-y-far_y.is ∙ uy)
+               ])
+          | inr way ↦ absurd (grind_qf only (hit, arm.value-is, way.value-is))
+        ]
+      | inr arm ↦ elim arm.after-if-z-end.branch [
+          | inl way ↦
+            let v = arm.element-blocks.value in
+            subst⁻¹ (λ s. Rests k (blocks_of bs) (cells u) (support s) px py) arm.in-Plank.is
+              (subst⁻¹
+                (λ c.
+                  (whole u.z ≡ far_z k c)
+                  × between (whole u.x) (far_x k (cells u)) c.x (far_x k c) px
+                  × between (whole u.y) (far_y k (cells u)) c.y (far_y k c) py)
+                (at bs arm.in-Plank.field-0 v arm.element-blocks.is)
+                (ap whole way.if-z-end.is
+                 ∙ far _ _ k _ _ arm.end.ensures.value arm.height.ensures.value,
+                 between-ends ux
+                   (far _ _ k _ _ way.end-then-z-end.ensures.value way.width-then-z-end.ensures.value)
+                   (way.at_shared_end.ensures.value way.if-at_shared_end.is),
+                 between-ends uy
+                   (far _ _ k _ _ way.end-then-at_shared_end.ensures.value
+                     way.depth-then-at_shared_end.ensures.value)
+                   (way.at_shared_end-then-at_shared_end.ensures.value
+                     way.if-at_shared_end-then-at_shared_end.is)))
+          | inr way ↦ absurd (grind_qf only (hit, arm.value-is, way.value-is))
+        ]
+    ]
+
+pub is_good-returns {𝓁} : is_good-returns-goal {𝓁}
+is_good-returns known hit =
+    let p = known.args.p in
+    let bs = known.args.blocks.now in
+    let len = sym (length-map bs cells) in
+    record {
+      upper_in = subst (λ n. p.upper < n) (known.len.ensures.value ∙ len) known.if-upper-len.is;
+      lower_in = subst (λ n. InBuild n (support p.under)) len (known.rests.ensures.inside hit);
+      rests =
+        subst⁻¹ (λ c. Rests known.args.k (blocks_of bs) c (support p.under) (whole p.x) (whole p.y))
+          (at bs p.upper known.element-blocks.value known.element-blocks.is)
+          (known.rests.ensures.value hit);
+    }
+
+pub lifted-returns {𝓁} : lifted-returns-goal {𝓁}
+lifted-returns known =
+    let p = known.args.p in
+    let i = known.args.i in
+    let force = Z.of_nat p.force in
+    let up = picked p.upper i p.force known.if-upper-i.up (elim known.if-upper-i.branch [
+      | inl v ↦ inl (v.if-upper-i.is, v.up-is ∙ v.up.is)
+      | inr v ↦ inr (v.if-upper-i.is, v.up-is)
+    ]) in
+    let down : whole known.match-under.down ≡ whole_pick (is_plank (support p.under) i) force =
+      elim known.match-under.branch [
+        | inl arm ↦
+          subst⁻¹ (λ s. whole known.match-under.down ≡ whole_pick (is_plank (support s) i) force)
+            arm.in-Ground.is (ap whole arm.down-is)
+        | inr arm ↦
+          subst⁻¹ (λ s. whole known.match-under.down ≡ whole_pick (is_plank (support s) i) force)
+            arm.in-Plank.is
+            (picked arm.in-Plank.field-0 i p.force known.match-under.down (elim arm.if-j-i.branch [
+              | inl v ↦ inl (v.if-j-i.is, arm.down-is ∙ v.down-is ∙ v.down.is)
+              | inr v ↦ inr (v.if-j-i.is, arm.down-is ∙ v.down-is)
+            ]))
+      ] in
+    whole-sub known.if-upper-i.up known.match-under.down
+    ∙ ap (λ a. a Z.- whole known.match-under.down) up
+    ∙ ap (λ a. whole_pick (eqb p.upper i) force Z.- a) down
+
+pub add_turn-returns {𝓁} : add_turn-returns-goal {𝓁}
+add_turn-returns known after e =
+    turned _ _ _ _ known.in-Some.field-0 after known.arm.result known.arm.is
+      (gives _ _ _ known.checked_mul-turn.ensures.value known.in-Some.is)
+      (gives _ _ _ known.checked_add.ensures.value e)
+
+pub is_balanced-loop-p-init {𝓁} : is_balanced-loop-p-init-goal {𝓁}
+is_balanced-loop-p-init known =
+    let same : known.into_iter.result ≡ known.args.pushes.now = grind in
+    let start : (f : Grains → Z.ℤ)
+        → Z.𝟘 Z.+ whole_total (plan_of known.into_iter.result) f
+          ≡ whole_total (plan_of known.args.pushes.now) f = λ f.
+      Z.zero-add _ ∙ ap (λ l. whole_total (plan_of l) f) same in
+    (start _, start _, start _)
+
+pub is_balanced-loop-p-preserved {𝓁} : is_balanced-loop-p-preserved-goal {𝓁}
+is_balanced-loop-p-preserved known =
+    let p = known.in-Some.field-0.now in
+    let old : known.loop-p.p-iterator ≡ p ∷ known.borrow-next.new = grind in
+    let force : Grains → Z.ℤ = grains_on known.args.i in
+    let turn_x : Grains → Z.ℤ = λ g. force g Z.* (g.x Z.+ g.x Z.- whole known.middle_x.result) in
+    let turn_y : Grains → Z.ℤ = λ g. force g Z.* (g.y Z.+ g.y Z.- whole known.middle_y.result) in
+    let left = plan_of known.borrow-next.new in
+    let before = known.loop-p.invariant in
+    let opened : (f : Grains → Z.ℤ) (sum every : Z.ℤ)
+        → sum Z.+ whole_total (plan_of known.loop-p.p-iterator) f ≡ every
+        → sum Z.+ whole_total (grains p ∷ left) f ≡ every = λ f sum every h.
+      subst (λ l. sum Z.+ whole_total (plan_of l) f ≡ every) old h in
+    let is_force = known.lifted-force.ensures.value in
+    (summed force (grains p) left _ _ _ (opened force _ _ before.0)
+       (ap whole (gives _ _ _ known.checked_add-next.ensures.value known.in-Some-checked_add.is)
+        ∙ whole-add _ _ ∙ ap (λ a. whole known.loop-p.lift Z.+ a) is_force),
+     summed turn_x (grains p) left _ _ _ (opened turn_x _ _ before.1)
+       (known.add_turn-next_x.ensures.value _ known.in-Some-add_turn.is
+        ∙ ap (λ a. whole known.loop-p.turn_x Z.+ a Z.* (whole p.x Z.+ whole p.x Z.- whole known.middle_x.result)) is_force),
+     summed turn_y (grains p) left _ _ _ (opened turn_y _ _ before.2)
+       (known.add_turn-next_y.ensures.value _ known.in-Some-add_turn-2.is
+        ∙ ap (λ a. whole known.loop-p.turn_y Z.+ a Z.* (whole p.y Z.+ whole p.y Z.- whole known.middle_y.result)) is_force))
+
+pub is_balanced-returns {𝓁} : is_balanced-returns-goal {𝓁}
+is_balanced-returns known hit = elim known.after-if-lift-w.branch [
+  | inr way ↦ absurd (grind_qf only (hit, way.value-is))
+  | inl way ↦
+    let k = known.args.k in
+    let v = known.element-blocks.value in
+    let bs = known.args.blocks.now in
+    let i = known.args.i in
+    let done : known.loop-p.p-iterator ≡ [] = grind in
+    let ends = known.loop-p.invariant in
+    let force : Grains → Z.ℤ = grains_on i in
+    let every = plan_of known.args.pushes.now in
+    let there = at bs i v known.element-blocks.is in
+    let mid_x : whole known.middle_x.result ≡ middle_x k (cells_at (blocks_of bs) i) =
+      ap whole known.middle_x.is ∙ whole-add _ _
+      ∙ ap (λ a. whole v.x Z.+ a)
+          (far _ _ k _ _ known.end.ensures.value known.width.ensures.value)
+      ∙ ap (middle_x k) (sym there) in
+    let mid_y : whole known.middle_y.result ≡ middle_y k (cells_at (blocks_of bs) i) =
+      ap whole known.middle_y.is ∙ whole-add _ _
+      ∙ ap (λ a. whole v.y Z.+ a)
+          (far _ _ k _ _ known.end-2.ensures.value known.depth.ensures.value)
+      ∙ ap (middle_y k) (sym there) in
+    record {
+      lift =
+        all_summed force _ _ _ (ap plan_of done) ends.0 ∙ ap whole way.if-lift-w.is;
+      turn_x =
+        subst (λ m. whole_total every (λ g. force g Z.* (g.x Z.+ g.x Z.- m)) ≡ Z.𝟘) mid_x
+          (all_summed _ _ _ _ (ap plan_of done) ends.1 ∙ ap whole way.if-turn_x-eq0.is);
+      turn_y =
+        subst (λ m. whole_total every (λ g. force g Z.* (g.y Z.+ g.y Z.- m)) ≡ Z.𝟘) mid_y
+          (all_summed _ _ _ _ (ap plan_of done) ends.2 ∙ ap whole way.if-turn_y-eq0.is);
+    }
+]
+
+pub stands-loop-p-init {𝓁} : stands-loop-p-init-goal {𝓁}
+stands-loop-p-init known good =
+    let same : known.into_iter.result ≡ known.args.pushes.now = grind in
+    subst (λ l. All (GoodPush known.args.k (blocks_of known.args.blocks.now)) (plan_of l)) same good
+
+pub stands-loop-p-preserved {𝓁} : stands-loop-p-preserved-goal {𝓁}
+stands-loop-p-preserved known good =
+    let old : known.loop-p.p-iterator ≡ known.in-Some.field-0.now ∷ known.borrow-next.new = grind in
+    known.loop-p.invariant
+      (subst⁻¹ (λ l. All (GoodPush known.args.k (blocks_of known.args.blocks.now)) (plan_of l)) old
+        (known.is_good.ensures.value known.if-not-is_good.is, good))
+
+pub stands-loop-i-preserved {𝓁} : stands-loop-i-preserved-goal {𝓁}
+stands-loop-i-preserved known j lt =
+    let cases : (j < known.loop-i.i) ⊎ (j ≡ known.loop-i.i) = omega (known.i.is, lt) in
+    elim cases [
+      | inl l ↦ known.loop-i.invariant j l
+      | inr e ↦
+        subst⁻¹
+          (GoodBalance known.args.k known.args.w (blocks_of known.args.blocks.now)
+            (plan_of known.args.pushes.now))
+          e (known.is_balanced.ensures.value known.if-not-is_balanced.is)
+    ]
+
+pub stands-returns {𝓁} : stands-returns-goal {𝓁}
+stands-returns known _ =
+    let done : known.loop-p.p-iterator ≡ [] = grind in
+    let bs = known.args.blocks.now in
+    let k = known.args.k in
+    let w = known.args.w in
+    grid_sound k w (omega known.if-k-eq0.is) (omega known.if-w-eq0.is) (blocks_of bs)
+      (plan_of known.args.pushes.now)
+      (known.loop-p.invariant
+        (subst⁻¹ (λ l. All (GoodPush k (blocks_of bs)) (plan_of l)) done tt))
+      λ i lt.
+        known.loop-i.invariant i
+          (omega (lt, length-map bs cells, known.len.ensures.value, known.loop-i-test.is))

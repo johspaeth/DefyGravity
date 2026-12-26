@@ -1,0 +1,93 @@
+-- Planks and space (rules W1-W3, B1-B5 of `spec/physics-rules.md`).
+-- One unit is the thickness of a plank (7.8 mm). All numbers are exact fractions.
+-- Port of `specs/KaplaSpecs/PhysicsRules/Geometry.lean`.
+from Prim.Native.Nat use ℕ
+from native.List use get_or
+from native.Rat use max, min, nat, ℚ, 𝟘, ◌+◌, ◌/◌, ◌<◌, ◌≤◌
+from std.List use List
+
+-- The size of a box along `x`, `y` and `z`.
+pub record Size : Type 0 where
+  pub dx : ℚ
+  pub dy : ℚ
+  pub dz : ℚ
+
+-- B4. The six ways to place a plank. Its sides are always parallel to the axes.
+pub data Pose : Type 0 where
+  flat_x flat_y edge_x edge_y stand_facing_y stand_facing_x : Pose
+
+-- B1, B4. The size of a plank in each pose (length 15, width 3, thickness 1).
+abbrev pub size : Pose → Size
+size flat_x = record { dx = nat 15; dy = nat 3; dz = nat 1 }
+size flat_y = record { dx = nat 3; dy = nat 15; dz = nat 1 }
+size edge_x = record { dx = nat 15; dy = nat 1; dz = nat 3 }
+size edge_y = record { dx = nat 1; dy = nat 15; dz = nat 3 }
+size stand_facing_y = record { dx = nat 3; dy = nat 1; dz = nat 15 }
+size stand_facing_x = record { dx = nat 1; dy = nat 3; dz = nat 15 }
+
+-- B5. A plank: its pose and the corner with the smallest `x`, `y` and `z`.
+pub record Plank : Type 0 where
+  pub pose : Pose
+  pub x : ℚ
+  pub y : ℚ
+  pub z : ℚ
+
+-- The far ends of the plank along `x` and `y`, and the height of its top face.
+abbrev pub x1 : Plank → ℚ
+x1 p = p.x + (size p.pose).dx
+
+abbrev pub y1 : Plank → ℚ
+y1 p = p.y + (size p.pose).dy
+
+abbrev pub top : Plank → ℚ
+top p = p.z + (size p.pose).dz
+
+-- B2. The plank's centre, which is its balance point.
+abbrev pub center_x : Plank → ℚ
+center_x p = p.x + (size p.pose).dx / nat 2
+
+abbrev pub center_y : Plank → ℚ
+center_y p = p.y + (size p.pose).dy / nat 2
+
+-- An upright rectangle in the horizontal plane, from `(x0, y0)` to `(x1, y1)`.
+pub record Rect : Type 0 where
+  pub x0 : ℚ
+  pub x1 : ℚ
+  pub y0 : ℚ
+  pub y1 : ℚ
+
+-- The rectangle where two rectangles overlap. It may be empty or flat.
+abbrev pub inter : Rect → Rect → Rect
+inter r s = record {
+  x0 = max r.x0 s.x0;
+  x1 = min r.x1 s.x1;
+  y0 = max r.y0 s.y0;
+  y1 = min r.y1 s.y1;
+}
+
+-- The rectangle has an area bigger than zero: it is not empty, a line or a point.
+abbrev pub HasArea : Rect → Type 0
+HasArea r = (r.x0 < r.x1) × (r.y0 < r.y1)
+
+-- The point `(x, y)` lies in the rectangle (edges included).
+abbrev pub Contains : Rect → ℚ → ℚ → Type 0
+Contains r x y = (r.x0 ≤ x) × (x ≤ r.x1) × (r.y0 ≤ y) × (y ≤ r.y1)
+
+-- `P` holds at each of the four corners of the rectangle.
+abbrev pub AtCorners : (ℚ → ℚ → Type 0) → Rect → Type 0
+AtCorners P r = P r.x0 r.y0 × P r.x1 r.y0 × P r.x0 r.y1 × P r.x1 r.y1
+
+-- The rectangle a plank covers when seen from above.
+abbrev pub footprint : Plank → Rect
+footprint p = record { x0 = p.x; x1 = x1 p; y0 = p.y; y1 = y1 p }
+
+-- A build: the planks in the order they are placed, named by their position 0, 1, 2, ...
+abbrev pub Build : Type 0
+Build = List Plank
+
+abbrev pub dummy : Plank
+dummy = record { pose = flat_x; x = 𝟘; y = 𝟘; z = 𝟘 }
+
+-- Plank number `i` of the build (a dummy plank if there is none).
+abbrev pub plank_at : Build → ℕ → Plank
+plank_at b i = get_or b i dummy

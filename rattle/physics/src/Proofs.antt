@@ -1,0 +1,150 @@
+-- Proofs of the physics theorems. Port of `physics/KaplaPhysics/Proofs.lean`.
+from Prim.Native.Nat use ℕ
+from kapla.Certificates use FallCertificate, Motion, motion_at, rise
+from kapla.Geometry use
+    AtCorners, Build, Contains, HasArea, Rect, center_x, center_y, inter, plank_at
+from kapla.Rational use L, max-≤, ≤-min, ℚ_setting
+from kapla.Rules use
+    Allowed, Balanced, InBuild, IsCorner, Push, Stable, Support, ground, is_plank, plank, up_on
+from kapla.Sums use
+    all, all-map, below-congr, below-single, below-sub, below-zero, exchange, pick, total,
+    total-add, total-congr, total-mul, total_below, total_nonneg
+from native.Bool use eqb
+from native.List use length
+from native.Rat use ℚ, 𝟘, 𝟙, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+use native.Rat as Q
+from solver.Linarith use found, linarith, over, ◌&◌
+from solver.Ring use atoms, ring
+from std.Bool use Bool, false, true
+from std.List use List
+from std.Logic use inl, inr, ◌↔◌
+from std.Path use ap, refl, subst⁻¹, sym, ◌∙◌, ◌≡◌
+
+-- ## Contacts are right (property 7)
+
+-- The overlap of two rectangles holds exactly the points that lie in both.
+pub inter-contains : (r s : Rect) (x y : ℚ)
+    → Contains (inter r s) x y ↔ (Contains r x y × Contains s x y)
+inter-contains r s x y =
+    let a = max-≤ r.x0 s.x0 x in
+    let b = ≤-min r.x1 s.x1 x in
+    let c = max-≤ r.y0 s.y0 y in
+    let d = ≤-min r.y1 s.y1 y in
+    (λ h.
+       (((a.0 h.0).0, (b.0 h.1).0, (c.0 h.2).0, (d.0 h.3).0),
+        ((a.0 h.0).1, (b.0 h.1).1, (c.0 h.2).1, (d.0 h.3).1)),
+     λ h.
+       (a.1 (h.0.0, h.1.0), b.1 (h.0.1, h.1.1), c.1 (h.0.2, h.1.2), d.1 (h.0.3, h.1.3)))
+
+-- A rectangle has an area bigger than zero exactly when some point lies strictly inside it.
+pub has-area_iff : (r : Rect)
+    → HasArea r ↔ ((x : ℚ) × (y : ℚ) × (r.x0 < x) × (x < r.x1) × (r.y0 < y) × (y < r.y1))
+has-area_iff r =
+    (λ h. (Q.middle r.x0 r.x1, Q.middle r.y0 r.y1,
+           Q.<-middle r.x0 r.x1 h.0, Q.middle-< r.x0 r.x1 h.0,
+           Q.<-middle r.y0 r.y1 h.1, Q.middle-< r.y0 r.y1 h.1),
+     λ h. (Q.<_trans r.x0 h.0 r.x1 h.2 h.3, Q.<_trans r.y0 h.1 r.y1 h.4 h.5))
+
+-- ## "Falls" is right
+
+mod _ (b : Build) (ms : List Motion) where
+  -- When the pushes balance plank `i`, their work on it is the lift of its centre.
+  balanced_rise : (ps : List Push) (i : ℕ)
+      → Balanced b ps i
+      → total ps (λ p. up_on i p * rise b ms (plank i) p.x p.y) ≡ (motion_at ms i).lift
+  balanced_rise ps i h =
+      let l = (motion_at ms i).lift in
+      let tx = (motion_at ms i).tilt_x in
+      let ty = (motion_at ms i).tilt_y in
+      let cx = center_x (plank_at b i) in
+      let cy = center_y (plank_at b i) in
+      let u : Push → ℚ = λ p. up_on i p in
+      let expand : (p : Push) → u p * (l + tx * (p.x - cx) + ty * (p.y - cy))
+          ≡ l * u p + tx * (u p * (p.x - cx)) + ty * (u p * (p.y - cy)) = λ p. ring (reify atoms) tt in
+      total-congr ps (λ p. u p * (l + tx * (p.x - cx) + ty * (p.y - cy)))
+        (λ p. l * u p + tx * (u p * (p.x - cx)) + ty * (u p * (p.y - cy))) (all expand ps)
+      ∙ total-add ps (λ p. l * u p + tx * (u p * (p.x - cx))) (λ p. ty * (u p * (p.y - cy)))
+      ∙ ap (λ a. a + total ps (λ p. ty * (u p * (p.y - cy))))
+          (total-add ps (λ p. l * u p) (λ p. tx * (u p * (p.x - cx))))
+      ∙ ap (λ a. a + total ps (λ p. tx * (u p * (p.x - cx))) + total ps (λ p. ty * (u p * (p.y - cy))))
+          (total-mul ps l u ∙ ap (λ a. l * a) h.lift)
+      ∙ ap (λ a. l * 𝟙 + a + total ps (λ p. ty * (u p * (p.y - cy))))
+          (total-mul ps tx (λ p. u p * (p.x - cx)) ∙ ap (λ a. tx * a) h.turn_x)
+      ∙ ap (λ a. l * 𝟙 + tx * 𝟘 + a)
+          (total-mul ps ty (λ p. u p * (p.y - cy)) ∙ ap (λ a. ty * a) h.turn_y)
+      ∙ ring (reify atoms) tt
+
+  -- The work of one push on all planks together.
+  work : Push → ℚ
+  work p = p.force * (rise b ms (plank p.upper) p.x p.y - rise b ms p.lower p.x p.y)
+
+  pick-mul : (t : Bool) (f a : ℚ) → pick t f * a ≡ pick t (f * a)
+  pick-mul true f a = refl
+  pick-mul false f a = ring (reify atoms) tt
+
+  lower_sum : (n : ℕ) (s : Support) (f x y : ℚ)
+      → InBuild n s
+      → total_below n (λ i. pick (is_plank s i) (f * rise b ms (plank i) x y)) ≡ f * rise b ms s x y
+  lower_sum n ground f x y h = below-zero n ∙ ring (reify atoms) tt
+  lower_sum n (plank j) f x y h = below-single n j h (λ i. f * rise b ms (plank i) x y)
+
+  push_work : (p : Push)
+      → Allowed b p
+      → total_below (length b) (λ i. up_on i p * rise b ms (plank i) p.x p.y) ≡ work p
+  unfolding work
+  push_work p h =
+      let R : ℕ → ℚ = λ i. rise b ms (plank i) p.x p.y in
+      let f = p.force in
+      let split : (i : ℕ) → up_on i p * R i
+          ≡ pick (eqb p.upper i) (f * R i) - pick (is_plank p.lower i) (f * R i) = λ i.
+        distrib (pick (eqb p.upper i) f) (pick (is_plank p.lower i) f) (R i)
+        ∙ ap (λ a. a - pick (is_plank p.lower i) f * R i) (pick-mul (eqb p.upper i) f (R i))
+        ∙ ap (λ a. pick (eqb p.upper i) (f * R i) - a) (pick-mul (is_plank p.lower i) f (R i)) in
+      below-congr (length b) (λ i. up_on i p * R i)
+        (λ i. pick (eqb p.upper i) (f * R i) - pick (is_plank p.lower i) (f * R i)) (λ i _. split i)
+      ∙ below-sub (length b) (λ i. pick (eqb p.upper i) (f * R i))
+          (λ i. pick (is_plank p.lower i) (f * R i))
+      ∙ ap (λ a. a - total_below (length b) (λ i. pick (is_plank p.lower i) (f * R i)))
+          (below-single (length b) p.upper h.upper_in (λ i. f * R i))
+      ∙ ap (λ a. f * R p.upper - a) (lower_sum (length b) p.lower f p.x p.y h.lower_in)
+      ∙ factor f (R p.upper) (rise b ms p.lower p.x p.y)
+    where
+      distrib : (u v r : ℚ) → (u - v) * r ≡ u * r - v * r
+      distrib u v r = ring (reify atoms) tt
+      factor : (f u v : ℚ) → f * u - f * v ≡ f * (u - v)
+      factor f u v = ring (reify atoms) tt
+
+  at-corner : {P : ℚ → ℚ → Type 0} (r : Rect) (x y : ℚ) → AtCorners P r → IsCorner r x y → P x y
+  at-corner {P} r x y h c =
+      let at : (u v : ℚ) → x ≡ u → y ≡ v → P u v → P x y =
+        λ u v e k t. subst⁻¹ (λ a. P a y) e (subst⁻¹ (λ a. P u a) k t) in
+      elim c.0 [
+        inl e ↦ elim c.1 [ inl k ↦ at r.x0 r.y0 e k h.0 | inr k ↦ at r.x0 r.y1 e k h.2 ]
+        | inr e ↦ elim c.1 [ inl k ↦ at r.x1 r.y0 e k h.1 | inr k ↦ at r.x1 r.y1 e k h.3 ]
+      ]
+
+  -- Under a fall certificate no allowed push does work below zero.
+  work_nonneg : FallCertificate b ms → (p : Push) → Allowed b p → 𝟘 ≤ work p
+  unfolding work
+  work_nonneg c p h =
+      let above : rise b ms p.lower p.x p.y ≤ rise b ms (plank p.upper) p.x p.y =
+        at-corner {P = λ x y. rise b ms p.lower x y ≤ rise b ms (plank p.upper) x y} h.patch p.x p.y
+          (c.no_push_into p.upper p.lower h.patch h.upper_in h.lower_in h.rests) h.at_corner in
+      Q.mul_nonneg p.force (rise b ms (plank p.upper) p.x p.y - rise b ms p.lower p.x p.y) h.pushes
+        (difference (rise b ms p.lower p.x p.y) (rise b ms (plank p.upper) p.x p.y) above)
+    where
+      difference : (u v : ℚ) → u ≤ v → 𝟘 ≤ v - u
+      difference u v k = linarith (over L & k) (reify atoms) found tt
+
+  -- A fall certificate shows that the build is not stable (S3).
+  pub fall-certificate_sound : FallCertificate b ms → ¬ Stable b
+  fall-certificate_sound c s =
+      let ps = s.pushes in
+      let same : total_below (length b) (λ i. (motion_at ms i).lift) ≡ total ps work =
+        sym (below-congr (length b) (λ i. total ps (λ p. up_on i p * rise b ms (plank i) p.x p.y))
+               (λ i. (motion_at ms i).lift) (λ i l. balanced_rise ps i (s.balanced i l)))
+        ∙ exchange (length b) ps (λ i p. up_on i p * rise b ms (plank i) p.x p.y)
+        ∙ total-congr ps (λ p. total_below (length b) (λ i. up_on i p * rise b ms (plank i) p.x p.y))
+            work (all-map push_work ps s.allowed) in
+      let up : 𝟘 ≤ total ps work = total_nonneg ps work (all-map (work_nonneg c) ps s.allowed) in
+      c.falls (subst⁻¹ (λ t. 𝟘 ≤ t) same up)

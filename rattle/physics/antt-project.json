@@ -1,0 +1,9 @@
+{
+  "name": "kapla",
+  "mounts": {
+    "std": "../antt/lib",
+    "native": "../antt/lib/native",
+    "solver": "../antt/lib/solver"
+  },
+  "native-extensions": ["nat"]
+}

@@ -1,0 +1,40 @@
+-- What a planner or solver may hand over as evidence. None of it is trusted.
+-- Port of `FallCertificate` in `physics/KaplaPhysics/Engine.lean`.
+from Prim.Native.Nat use ℕ
+use Prim.Native.Nat as N
+from kapla.Geometry use AtCorners, Build, Rect, center_x, center_y, plank_at
+from kapla.Rules use InBuild, RestsOver, Support, ground, plank
+from kapla.Sums use total_below
+from native.List use get_or, length
+from native.Rat use ℚ, 𝟘, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from std.List use List
+
+-- A small motion of one plank: its centre rises by `lift`, and a point `dx` along `x` and `dy`
+-- along `y` from the centre rises by `lift + tilt_x * dx + tilt_y * dy`.
+pub record Motion : Type 0 where
+  pub lift : ℚ
+  pub tilt_x : ℚ
+  pub tilt_y : ℚ
+
+abbrev pub still : Motion
+still = record { lift = 𝟘; tilt_x = 𝟘; tilt_y = 𝟘 }
+
+abbrev pub motion_at : List Motion → ℕ → Motion
+motion_at ms i = get_or ms i still
+
+-- How much the point `(x, y)` of support `s` rises. The ground does not move.
+abbrev pub rise : Build → List Motion → Support → ℚ → ℚ → ℚ
+rise b ms ground x y = 𝟘
+rise b ms (plank j) x y =
+    (motion_at ms j).lift + (motion_at ms j).tilt_x * (x - center_x (plank_at b j))
+    + (motion_at ms j).tilt_y * (y - center_y (plank_at b j))
+
+-- A reason the build must fall: a small motion in which no plank moves into what holds it up,
+-- while the total weight goes down.
+pub record FallCertificate (b : Build) (ms : List Motion) : Type 0 where
+  pub no_push_into : (i : ℕ) (s : Support) (r : Rect)
+      → i N.< length b
+      → InBuild (length b) s
+      → RestsOver b i s r
+      → AtCorners (λ x y. rise b ms s x y ≤ rise b ms (plank i) x y) r
+  pub falls : total_below (length b) (λ i. (motion_at ms i).lift) < 𝟘
